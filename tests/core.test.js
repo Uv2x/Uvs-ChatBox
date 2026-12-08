@@ -251,3 +251,12 @@ test('chatbox text is clamped to 144 UTF-16 units without splitting an emoji', (
   assert.equal(OscManager.clampTo('a' + '😀'.repeat(100), 144).length, 143);
   assert.equal(OscManager.clampTo('short', 144), 'short');
 });
+
+// ---------------------------------------------------------------- Discord presence
+test('Discord presence tokens fill in, and empty ones drop out', () => {
+  const { fillDiscordTemplate } = require(path.join(dist, 'discord.js'));
+  const vals = { status: '🟢 Available', title: 'Hello', artist: 'Adele', world: '', time: '21:05' };
+  assert.equal(fillDiscordTemplate('{status} · {time}', vals), '🟢 Available · 21:05');
+  assert.equal(fillDiscordTemplate('♪ {title} — {artist}', vals), '♪ Hello — Adele');
+  assert.equal(fillDiscordTemplate('In {world} {unknown}', vals), 'In');
+});

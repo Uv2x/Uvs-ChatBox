@@ -213,6 +213,18 @@ const DISCORD_STATE_LABEL: Record<string, { text: string; tone: 'ok' | 'warn' | 
   error: { text: '⚠ Connection error — will retry', tone: 'warn' },
 };
 
+/** Tokens the presence lines understand (filled in by main's discordLines). */
+const DISCORD_TOKENS = [
+  'status',
+  'title',
+  'artist',
+  'world',
+  'instanceType',
+  'players',
+  'session',
+  'time',
+];
+
 export function DiscordPanel(props: { settings: AppSettings; onPersist: Persist }) {
   const { settings, onPersist } = props;
   const cfg = settings.discord ?? DISCORD_DEFAULT;
@@ -222,6 +234,23 @@ export function DiscordPanel(props: { settings: AppSettings; onPersist: Persist 
   });
   const save = (patch: Partial<DiscordCfg>) =>
     onPersist({ ...settings, discord: { ...cfg, ...patch } });
+
+  // Live preview of both lines with the tokens filled in.
+  const [preview, setPreview] = useState<{ details: string; state: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const tick = () =>
+      void window.chatbox.discordPreview().then((p) => !cancelled && setPreview(p));
+    tick();
+    const id = setInterval(tick, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [cfg.details, cfg.state]);
+  // Discord hides a line shorter than 2 characters.
+  const shown = (line?: string) =>
+    line && line.length >= 2 ? line : <i className="muted">(empty — Discord hides this line)</i>;
 
   useEffect(() => {
     let cancelled = false;
@@ -285,25 +314,37 @@ export function DiscordPanel(props: { settings: AppSettings; onPersist: Persist 
         />
       </label>
 
-      <div className="row mt" style={{ gap: 8 }}>
-        <label className="grow small">
-          Line 1 (details)
-          <input
-            type="text"
-            value={cfg.details}
-            onChange={(e) => save({ details: e.target.value })}
-          />
-        </label>
-        <label className="grow small">
-          Line 2 (state)
-          <input type="text" value={cfg.state} onChange={(e) => save({ state: e.target.value })} />
-        </label>
-      </div>
+      <label className="grow mt small">
+        Line 1 (details)
+        <input
+          type="text"
+          value={cfg.details}
+          onChange={(e) => save({ details: e.target.value })}
+        />
+      </label>
+      <TokenToggles
+        template={cfg.details}
+        tokens={DISCORD_TOKENS}
+        onChange={(details) => save({ details })}
+      />
+      <label className="grow mt small">
+        Line 2 (state)
+        <input type="text" value={cfg.state} onChange={(e) => save({ state: e.target.value })} />
+      </label>
+      <TokenToggles
+        template={cfg.state}
+        tokens={DISCORD_TOKENS}
+        onChange={(state) => save({ state })}
+      />
       <p className="small muted mt">
-        Tokens: <code>{'{world}'}</code> <code>{'{instanceType}'}</code> <code>{'{players}'}</code>{' '}
-        <code>{'{status}'}</code> <code>{'{title}'}</code> <code>{'{artist}'}</code>{' '}
-        <code>{'{session}'}</code> <code>{'{time}'}</code>
+        Click a token to add or remove it. Song tokens show what&apos;s playing; world, instance and
+        player tokens fill in while you&apos;re in VRChat. Empty tokens are left out.
       </p>
+      <div className="quest-note mt small">
+        <b>Discord will show:</b>
+        <div className="mt">{shown(preview?.details)}</div>
+        <div>{shown(preview?.state)}</div>
+      </div>
 
       <label className="chk mt">
         <input

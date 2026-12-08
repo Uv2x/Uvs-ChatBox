@@ -603,6 +603,8 @@ export const IPC = {
   QUEST_BATTERY_RESCAN: 'quest:batteryRescan',
   // ---- Live lyrics source health (LRCLib) ----
   LYRICS_STATUS: 'lyrics:status',
+  // ---- Discord presence preview (tokens filled in) ----
+  DISCORD_PREVIEW: 'discord:preview',
   // ---- System Check: health of every outside service ----
   SYSTEM_CHECK: 'health:check',
   // ---- Updater: install a downloaded update (quit + run installer) ----

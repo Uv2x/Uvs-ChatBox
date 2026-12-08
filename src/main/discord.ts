@@ -266,6 +266,15 @@ export class DiscordPresence extends EventEmitter {
   }
 }
 
+/** Fill {tokens} in a presence line. Unknown or empty tokens drop out and
+ *  the leftover spacing is tidied. */
+export function fillDiscordTemplate(tpl: string, vals: Record<string, string>): string {
+  return tpl
+    .replace(/\{(\w+)\}/g, (_m, k: string) => vals[k] ?? '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 /** Discord requires details/state to be 2–128 chars; trim + drop if too short. */
 function clip(s: string | undefined): string | undefined {
   const t = (s ?? '').trim();

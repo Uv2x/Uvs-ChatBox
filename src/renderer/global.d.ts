@@ -81,6 +81,7 @@ export interface ChatboxApi {
   vrNotifyTest(): Promise<{ ok: boolean; error?: string; debug?: string }>;
   getLyricsStatus(): Promise<{ available: boolean; error: string; retryInSec: number }>;
   systemCheck(): Promise<import('../shared/types').HealthCheck[]>;
+  discordPreview(): Promise<{ details: string; state: string }>;
   installUpdate(): Promise<boolean>;
   getDiscordStatus(): Promise<{ state: string; error: string }>;
   onDiscordStatus(cb: (s: { state: string; error: string }) => void): () => void;

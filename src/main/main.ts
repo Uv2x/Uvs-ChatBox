@@ -34,7 +34,7 @@ import { VrchatLog } from './vrchatLog';
 import { VrchatProcessWatcher } from './vrchatWatch';
 import { VRNotifier } from './vrNotify';
 import { OverlayService, type OverlayButton } from './overlay';
-import { DiscordPresence } from './discord';
+import { DiscordPresence, fillDiscordTemplate } from './discord';
 import { runSystemCheck } from './health';
 import { AiClient } from './ai';
 import type { FontStyle } from './fontTransformer';
@@ -567,7 +567,8 @@ function reconfigureVrchatWatch(settings: AppSettings): void {
     settings.autoStartWithVrchat === true ||
     moduleEnabled(settings, 'session') ||
     moduleEnabled(settings, 'afk') ||
-    settings.autoResponder?.enabled === true;
+    settings.autoResponder?.enabled === true ||
+    settings.discord?.enabled === true; // {session} + the elapsed timer
   if (needed) vrchatWatch.start();
   else vrchatWatch.stop();
 }
@@ -652,9 +653,27 @@ function sessionMinutesStr(startMs: number): string {
   return h > 0 ? `${h}h ${min % 60}m` : `${min}m`;
 }
 
+/** Discord tokens that read VRChat's output log. */
+const DISCORD_LOG_TOKENS = /\{(world|instanceType|players)\}/;
+
+/** The VRChat log reader runs when its own setting is on — or when Discord
+ *  presence shows world / instance / player tokens, which would otherwise
+ *  always come out empty. */
+function vrchatLogNeeded(s: AppSettings): boolean {
+  const d = s.discord;
+  return (
+    s.vrchatLog?.enabled === true ||
+    (d?.enabled === true && DISCORD_LOG_TOKENS.test(`${d.details ?? ''} ${d.state ?? ''}`))
+  );
+}
+
 /** Fill {tokens} from current app state; unknown/empty tokens collapse out. */
-function discordSubstitute(tpl: string, settings: AppSettings): string {
-  const snap = settings.vrchatLog?.enabled ? vrchatLog.getSnapshot() : null;
+function discordSubstitute(
+  tpl: string,
+  settings: AppSettings,
+  song: import('../shared/types').MediaInfo | null,
+): string {
+  const snap = vrchatLogNeeded(settings) ? vrchatLog.getSnapshot() : null;
   const st = settings.statuses.find((s) => s.id === engine?.getState().currentStatusId);
   const since = vrchatWatch.runningSince();
   const vals: Record<string, string> = {
@@ -662,24 +681,34 @@ function discordSubstitute(tpl: string, settings: AppSettings): string {
     instanceType: snap?.instanceType ?? '',
     players: snap?.inWorld ? String(snap.playerCount) : '',
     status: st ? `${st.icon ?? ''} ${st.label}`.trim() : '',
-    title: lastMedia?.title ?? '',
-    artist: lastMedia?.artist ?? '',
+    title: song?.title ?? '',
+    artist: song?.artist ?? '',
     session: since ? sessionMinutesStr(since) : '',
     time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   };
-  return tpl
-    .replace(/\{(\w+)\}/g, (_m, k: string) => vals[k] ?? '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  return fillDiscordTemplate(tpl, vals);
 }
 
-function pushDiscord(settings: AppSettings): void {
+/** Both presence lines with tokens filled in. Song tokens use the live
+ *  loop's latest track; when live updates are off, the current track is
+ *  read directly (cheap: long-lived helper). */
+async function discordLines(settings: AppSettings): Promise<{ details: string; state: string }> {
+  const d = settings.discord;
+  const tpl = `${d?.details ?? ''} ${d?.state ?? ''}`;
+  const song = /\{(title|artist)\}/.test(tpl) && !liveTimer ? await media.collect() : lastMedia;
+  return {
+    details: discordSubstitute(d?.details ?? '', settings, song),
+    state: discordSubstitute(d?.state ?? '', settings, song),
+  };
+}
+
+async function pushDiscord(settings: AppSettings): Promise<void> {
   const d = settings.discord;
   if (!d?.enabled) return;
   const since = vrchatWatch.runningSince();
+  const lines = await discordLines(settings);
   discord.setActivity({
-    details: discordSubstitute(d.details ?? '', settings),
-    state: discordSubstitute(d.state ?? '', settings),
+    ...lines,
     startTimestampMs: d.showElapsed && since ? since : undefined,
     largeImageKey: d.largeImageKey || undefined,
     largeImageText: d.largeImageText || undefined,
@@ -696,8 +725,8 @@ function reconfigureDiscord(settings: AppSettings): void {
     discordTimer = null;
   }
   if (d?.enabled) {
-    pushDiscord(settings);
-    discordTimer = setInterval(() => pushDiscord(store.get()), 15_000);
+    void pushDiscord(settings);
+    discordTimer = setInterval(() => void pushDiscord(store.get()), 15_000);
   }
 }
 
@@ -1183,7 +1212,7 @@ function registerIpc(): void {
     applyWindowModes(settings);
     if (liveTimer) startLive(settings);
     // Start/stop the VRChat output-log tailer based on the current setting.
-    if (settings.vrchatLog?.enabled) vrchatLog.start();
+    if (vrchatLogNeeded(settings)) vrchatLog.start();
     else vrchatLog.stop();
     // VRCOSC-ported: AFK source preference is updated live so toggling
     // 'auto'/'vrchat'/'idle' in settings takes effect on the next tick.
@@ -1217,7 +1246,7 @@ function registerIpc(): void {
     startRefreshLoop();
     autoResponder?.reconfigure();
     applyWindowModes(fresh);
-    if (fresh.vrchatLog?.enabled) vrchatLog.start();
+    if (vrchatLogNeeded(fresh)) vrchatLog.start();
     else vrchatLog.stop();
     afkDet.setSource(fresh.afk?.source);
     afkDet.setRemoteTarget(isRemoteHost(fresh.osc.ip));
@@ -1500,6 +1529,8 @@ function registerIpc(): void {
 
   // ---- VRChat output-log snapshot -------------------------------------
   safeHandle(IPC.VRCHAT_LOG_GET, null, () => vrchatLog.getSnapshot());
+  // What Discord presence would show right now (panel preview).
+  safeHandle(IPC.DISCORD_PREVIEW, null, () => discordLines(store.get()));
 
   // ---- AI (Anthropic / Claude) ----------------------------------------
   // All five AI features sit on top of one Anthropic client. Each handler
@@ -1983,7 +2014,7 @@ function wireEventSources(): void {
     // Keep the VR overlay's active-status highlights in sync with pins.
     pushOverlayState();
     // Reflect the new status in Discord presence (throttled in the service).
-    if (store.get().discord?.enabled) pushDiscord(store.get());
+    if (store.get().discord?.enabled) void pushDiscord(store.get());
     if (stateSaveTimer) clearTimeout(stateSaveTimer);
     stateSaveTimer = setTimeout(() => {
       stateSaveTimer = null;
@@ -2177,7 +2208,7 @@ app.whenReady().then(async () => {
   registerHotkeys();
   startRefreshLoop();
   autoResponder.start();
-  if (settings.vrchatLog?.enabled) vrchatLog.start();
+  if (vrchatLogNeeded(settings)) vrchatLog.start();
 
   // Auto-start/stop the live loop with VRChat.exe. Only a loop the watcher
   // itself started is stopped on game exit — a manual Start stays running

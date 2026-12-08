@@ -82,6 +82,8 @@ const api = {
   getLyricsStatus: (): Promise<{ available: boolean; error: string; retryInSec: number }> =>
     ipcRenderer.invoke(IPC.LYRICS_STATUS),
   systemCheck: (): Promise<HealthCheck[]> => ipcRenderer.invoke(IPC.SYSTEM_CHECK),
+  discordPreview: (): Promise<{ details: string; state: string }> =>
+    ipcRenderer.invoke(IPC.DISCORD_PREVIEW),
   installUpdate: (): Promise<boolean> => ipcRenderer.invoke(IPC.INSTALL_UPDATE),
   getDiscordStatus: (): Promise<{ state: string; error: string }> =>
     ipcRenderer.invoke(IPC.DISCORD_GET_STATUS),
