@@ -6,6 +6,14 @@ anything you type — kept fresh while you play.
 
 **⬇ [Download the latest version](https://github.com/Uv2x/Uvs-ChatBox/releases/latest)** · **💬 Contact:** Discord `Uv2x`
 
+<p align="center">
+  <img src="docs/screenshots/control.png" alt="Uv's Chat Box: the Control screen in the Noir theme" width="900">
+</p>
+
+| Now Playing | Status | 15 themes |
+| --- | --- | --- |
+| ![Now Playing page](docs/screenshots/now-playing.png) | ![Status tab](docs/screenshots/status.png) | ![Theme picker in Ivory](docs/screenshots/themes.png) |
+
 ---
 
 ## Features
