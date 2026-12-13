@@ -24,6 +24,7 @@ import type {
   SttPushEvent,
   MediaInfo,
   AfkState,
+  SessionRecap,
 } from '../shared/types';
 
 const sub = <T>(channel: string, cb: (payload: T) => void): (() => void) => {
@@ -91,6 +92,15 @@ const api = {
     sub<{ state: string; error: string }>(IPC.DISCORD_STATUS, cb),
   questBatteryRescan: (): Promise<BatteryStatus & { diag?: string; adb?: unknown }> =>
     ipcRenderer.invoke(IPC.QUEST_BATTERY_RESCAN),
+
+  // ---- Session recap + friend alerts ----
+  sessionsList: (): Promise<{ current: SessionRecap | null; history: SessionRecap[] }> =>
+    ipcRenderer.invoke(IPC.SESSIONS_LIST),
+  sessionsClear: (): Promise<boolean> => ipcRenderer.invoke(IPC.SESSIONS_CLEAR),
+  onSessionsUpdated: (cb: () => void) => sub<void>(IPC.SESSIONS_UPDATED, () => cb()),
+  friendAlertTest: (): Promise<boolean> => ipcRenderer.invoke(IPC.FRIEND_ALERT_TEST),
+  // ---- "What's new" ----
+  appVersion: (): Promise<string> => ipcRenderer.invoke(IPC.APP_VERSION),
 
   // ---- Whisper STT ----
   whisperPushPcm: (buf: ArrayBuffer): Promise<boolean> =>

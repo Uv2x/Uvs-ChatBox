@@ -1,0 +1,76 @@
+// What's new in each version — shown once in a window the first time the
+// app opens after an update. Newest first. Every release needs an entry
+// for its version (`npm test` checks it against package.json).
+//
+// Write for players, not developers: what they can do now, in plain words.
+
+export interface ChangelogEntry {
+  version: string;
+  /** YYYY-MM-DD */
+  date: string;
+  changes: string[];
+}
+
+export const CHANGELOG: readonly ChangelogEntry[] = [
+  {
+    version: '1.1.4',
+    date: '2026-12-13',
+    changes: [
+      '📊 Session Recap: when VRChat closes, see how long you played, the worlds you visited, the people you met and the songs you heard. Past sessions are kept on your PC (Features → Session Recap).',
+      '👋 Friend Alerts: get a heads-up in your headset when someone on your list joins your instance — or a Windows notification when you play on desktop (Features → Friend Alerts).',
+      '🆕 This window: after each update, the app tells you what changed.',
+    ],
+  },
+  {
+    version: '1.1.3',
+    date: '2026-12-08',
+    changes: [
+      '💬 Discord presence: click a token to add it, see a live preview of what Discord will show, and every token now fills in.',
+    ],
+  },
+  {
+    version: '1.1.2',
+    date: '2026-11-22',
+    changes: [
+      '🧹 Calmer Control tab and Settings grouped into five tabs.',
+      '🎵 Now Playing reads your music faster and lighter.',
+      '🤖 AI lines use Claude Opus 5.5.',
+      '🛡️ Export settings can no longer overwrite other files.',
+      '🗑️ Removed the Pill Chatbox — VRChat’s October update stopped it from working.',
+    ],
+  },
+];
+
+/** -1 / 0 / 1 comparing dotted versions ("1.10.0" > "1.9.2"). */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
+/** The newest notes up to `current` (the "What's new" button in Settings). */
+export function recentChanges(current: string, count = 3): ChangelogEntry[] {
+  return CHANGELOG.filter((e) => !current || compareVersions(e.version, current) <= 0).slice(
+    0,
+    count,
+  );
+}
+
+/** The entries to show on startup.
+ *  - fresh install: nothing (the welcome tour covers it)
+ *  - updated from a version that predates this window: just the current one
+ *  - otherwise: everything newer than `lastSeen`, up to `current` */
+export function whatsNew(
+  lastSeen: string | undefined,
+  current: string,
+  freshInstall: boolean,
+): ChangelogEntry[] {
+  if (freshInstall || lastSeen === current) return [];
+  const upTo = CHANGELOG.filter((e) => compareVersions(e.version, current) <= 0);
+  if (!lastSeen) return upTo.slice(0, 1);
+  return upTo.filter((e) => compareVersions(e.version, lastSeen) > 0);
+}

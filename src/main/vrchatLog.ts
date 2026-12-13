@@ -9,7 +9,15 @@
 // to the new newest one on the next tick.
 //
 // Exposes a small reactive snapshot via getSnapshot() — consumed by the
-// live loop + Settings UI tokens.
+// live loop + Settings UI tokens — and emits discrete events, each stamped
+// with the log line's own time (so a reader can tell replayed history from
+// live news):
+//   'file'  (path)            a different log file is being read from the top
+//   'world' (LogWorldEvent)   entered an instance
+//   'join'  (LogPlayerEvent)  someone joined the instance (also you)
+//   'leave' (LogPlayerEvent)  someone left it
+//   'leftRoom' (at)           you left the instance
+//   'self'  (name)            the local player's display name
 
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -39,6 +47,41 @@ export interface VrchatLogSnapshot {
   lastUpdate: number;
 }
 
+export interface LogWorldEvent {
+  name: string;
+  instanceType: string;
+  /** Local epoch ms of the log line. */
+  at: number;
+}
+
+export interface LogPlayerEvent {
+  name: string;
+  /** usr_… id when the log line carries one (newer VRChat builds), else ''. */
+  userId: string;
+  at: number;
+}
+
+/** Epoch ms of a log line's leading local timestamp
+ *  ("2026.12.13 21:04:55 Log  - …"), or null when it has none. */
+export function logLineTime(raw: string): number | null {
+  const m = raw.match(/^(\d{4})\.(\d{2})\.(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const t = new Date(y, mo - 1, d, h, mi, s).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
+/** "Entering Room" and "Joining wrld_" of one instance are paired only when
+ *  they're this close together. */
+const WORLD_PAIR_MS = 120_000;
+
 const EMPTY: VrchatLogSnapshot = {
   inWorld: false,
   world: '',
@@ -67,6 +110,10 @@ export class VrchatLog extends EventEmitter {
   private tail = '';
   /** Whether we've ever seen a join/leave so the count is non-imaginary. */
   private playersSeen = new Set<string>();
+  /** Halves of an instance entry waiting for their partner (VRChat logs the
+   *  world name and the instance id on separate lines). */
+  private pendingRoom: { name: string; at: number } | null = null;
+  private pendingJoin: { instanceType: string; at: number } | null = null;
 
   constructor(dir = defaultLogDir()) {
     super();
@@ -92,6 +139,8 @@ export class VrchatLog extends EventEmitter {
     this.tail = '';
     this.snap = { ...EMPTY };
     this.playersSeen.clear();
+    this.pendingRoom = null;
+    this.pendingJoin = null;
   }
 
   getSnapshot(): VrchatLogSnapshot {
@@ -110,6 +159,9 @@ export class VrchatLog extends EventEmitter {
         this.offset = 0;
         this.tail = '';
         this.playersSeen.clear();
+        this.pendingRoom = null;
+        this.pendingJoin = null;
+        this.emit('file', newest);
       }
       const stat = await fs.stat(newest);
       if (stat.size < this.offset) {
@@ -168,6 +220,7 @@ export class VrchatLog extends EventEmitter {
   private processLine(raw: string): void {
     // Fast-skip empty lines.
     if (!raw || raw.length < 10) return;
+    const at = logLineTime(raw) ?? Date.now();
 
     // World entry — emitted as either "Joining wrld_xxx:1234~..." or
     // "Entering Room: <world name>". We pair them: the wrld_ line gives us
@@ -183,15 +236,28 @@ export class VrchatLog extends EventEmitter {
       this.snap.playerCount = 0;
       this.snap.lastJoin = '';
       this.snap.lastLeave = '';
+      this.pendingJoin = { instanceType: this.snap.instanceType, at };
+      this.pairWorld();
       return;
     }
     const room = raw.match(/Entering Room: (.+)$/);
     if (room) {
       this.snap.world = (room[1] ?? '').trim();
+      this.pendingRoom = { name: this.snap.world, at };
+      this.pairWorld();
       return;
     }
 
-    const join = raw.match(/OnPlayerJoined\s+(.+?)(?:\s\(usr_|$)/);
+    const self =
+      raw.match(/User Authenticated: (.+?) \(usr_/) ??
+      raw.match(/Initialized PlayerAPI "(.+)" is local/);
+    if (self) {
+      const name = (self[1] ?? '').trim();
+      if (name) this.emit('self', name);
+      return;
+    }
+
+    const join = raw.match(/OnPlayerJoined\s+(.+?)(?:\s\((usr_[^)]+)\))?\s*$/);
     if (join) {
       const name = (join[1] ?? '').trim();
       if (name) {
@@ -200,11 +266,12 @@ export class VrchatLog extends EventEmitter {
           this.snap.playerCount = this.playersSeen.size;
         }
         this.snap.lastJoin = name;
+        this.emit('join', { name, userId: join[2] ?? '', at } satisfies LogPlayerEvent);
       }
       return;
     }
 
-    const leave = raw.match(/OnPlayerLeft\s+(.+?)(?:\s\(usr_|$)/);
+    const leave = raw.match(/OnPlayerLeft\s+(.+?)(?:\s\((usr_[^)]+)\))?\s*$/);
     if (leave) {
       const name = (leave[1] ?? '').trim();
       if (name) {
@@ -212,6 +279,7 @@ export class VrchatLog extends EventEmitter {
           this.snap.playerCount = this.playersSeen.size;
         }
         this.snap.lastLeave = name;
+        this.emit('leave', { name, userId: leave[2] ?? '', at } satisfies LogPlayerEvent);
       }
       return;
     }
@@ -221,6 +289,7 @@ export class VrchatLog extends EventEmitter {
       this.snap.inWorld = false;
       this.snap.playerCount = 0;
       this.playersSeen.clear();
+      if (raw.includes('OnLeftRoom')) this.emit('leftRoom', at);
       return;
     }
 
@@ -233,6 +302,21 @@ export class VrchatLog extends EventEmitter {
       if (name && !name.startsWith('avtr_')) this.snap.avatar = name;
       return;
     }
+  }
+
+  /** Emit 'world' once both halves of an instance entry have arrived, in
+   *  whichever order VRChat wrote them. */
+  private pairWorld(): void {
+    const room = this.pendingRoom;
+    const join = this.pendingJoin;
+    if (!room || !join || Math.abs(room.at - join.at) > WORLD_PAIR_MS) return;
+    this.pendingRoom = null;
+    this.pendingJoin = null;
+    this.emit('world', {
+      name: room.name,
+      instanceType: join.instanceType,
+      at: Math.min(room.at, join.at),
+    } satisfies LogWorldEvent);
   }
 
   /** "~friends(usr_x)" -> "friends"; "~hidden" -> "friends+"; etc. */

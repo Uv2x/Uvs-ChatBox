@@ -24,6 +24,8 @@ export const FEATURE_MODULES: ReadonlyArray<FeatureMeta> = [
   { id: 'clips', label: 'ChatBox Clips', icon: '🎬' },
   { id: 'battery', label: 'Battery', icon: '🔋' },
   { id: 'session', label: 'Session Timer', icon: '⏱️' },
+  { id: 'recap', label: 'Session Recap', icon: '📊' },
+  { id: 'friends', label: 'Friend Alerts', icon: '👋' },
   { id: 'vrnotify', label: 'VR Notifications', icon: '🔔' },
   { id: 'vroverlay', label: 'VR Overlay', icon: '🎛️' },
   { id: 'discord', label: 'Discord Presence', icon: '💬' },

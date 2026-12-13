@@ -343,6 +343,29 @@ export interface AppSettings {
    *  rolling output_log_*.txt and exposes new template tokens. */
   vrchatLog?: { enabled: boolean };
 
+  /** Friend alerts: a toast in the headset (or a Windows notification when
+   *  SteamVR isn't running) when someone on the list joins your instance.
+   *  Names come from VRChat's log on this PC — no VRChat account needed. */
+  friendAlerts?: {
+    enabled: boolean;
+    /** VRChat display names (case-insensitive) or usr_… ids. */
+    names: string[];
+    /** Also alert when they leave. */
+    onLeave: boolean;
+  };
+
+  /** Last app version whose "What's new" the user has seen (see
+   *  shared/changelog.ts). */
+  lastSeenVersion?: string;
+
+  /** Session recap: time played, worlds, people and songs for each VRChat
+   *  session, kept in a local history (userData/sessions.json). */
+  sessionRecap?: {
+    enabled: boolean;
+    /** Show the summary as a notification when VRChat closes. */
+    notify: boolean;
+  };
+
   /** When true (default), every manually-sent message is pinned to the
    *  live-cycle: the live loop prepends it as a chatbox line on every tick
    *  so it never "fades away" the way a one-shot send does (VRChat's
@@ -413,6 +436,20 @@ export interface AppSettings {
     model: string;
     persona: string;
   };
+}
+
+/** One VRChat session, from launch to exit. */
+export interface SessionRecap {
+  id: string;
+  /** Epoch ms. */
+  startedAt: number;
+  endedAt: number;
+  /** Instances in the order visited; `minutes` = time until the next one. */
+  worlds: Array<{ name: string; instanceType: string; at: number; minutes: number }>;
+  /** Everyone you shared an instance with (not you), in order first seen. */
+  people: string[];
+  /** Tracks heard while VRChat was running, in order first heard. */
+  songs: Array<{ title: string; artist: string }>;
 }
 
 export interface MediaInfo {
@@ -612,6 +649,13 @@ export const IPC = {
   // ---- Discord Rich Presence ----
   DISCORD_GET_STATUS: 'discord:getStatus',
   DISCORD_STATUS: 'discord:status', // pushed to renderer
+  // ---- Session recap + friend alerts ----
+  SESSIONS_LIST: 'sessions:list',
+  SESSIONS_CLEAR: 'sessions:clear',
+  SESSIONS_UPDATED: 'sessions:updated', // pushed to renderer
+  FRIEND_ALERT_TEST: 'friends:alertTest',
+  // ---- "What's new" after an update ----
+  APP_VERSION: 'app:version',
 } as const;
 
 export type SttPushEvent =

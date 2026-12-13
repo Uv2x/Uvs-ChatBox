@@ -139,20 +139,38 @@ interface RawNotify {
 export class VRNotifier {
   private inflight: Promise<RawNotify> | null = null;
   private lastAt = 0;
+  /** Tail of the queued toasts (see `queue`). */
+  private chain: Promise<unknown> = Promise.resolve();
   // SteamVR's notification queue is small; keep toasts modestly spaced.
   private static MIN_INTERVAL_MS = 4_000;
 
   /** Push a toast into the headset. Silently no-ops on non-Windows, when
    *  SteamVR isn't running, or if fired faster than MIN_INTERVAL_MS.
    *  `holdMs` is how long the toast stays visible (we hold the OpenVR session
-   *  open that long — see the harness). */
-  async notify(text: string, opts: { force?: boolean; holdMs?: number } = {}): Promise<RawNotify> {
+   *  open that long — see the harness). With `queue`, the toast waits for
+   *  any toast on screen instead of being dropped (friend alerts, recaps). */
+  async notify(
+    text: string,
+    opts: { force?: boolean; holdMs?: number; queue?: boolean } = {},
+  ): Promise<RawNotify> {
     if (process.platform !== 'win32') return { ok: false, error: 'Windows only' };
+    if (opts.queue) {
+      const run = this.chain.then(async () => {
+        while (this.inflight) await this.inflight;
+        return this.send(text, opts.holdMs);
+      });
+      this.chain = run.catch(() => undefined);
+      return run;
+    }
     if (this.inflight) return this.inflight;
     if (!opts.force && Date.now() - this.lastAt < VRNotifier.MIN_INTERVAL_MS) {
       return { ok: false, error: 'throttled' };
     }
-    const holdMs = Math.max(1500, Math.min(20000, Math.round(opts.holdMs ?? 6000)));
+    return this.send(text, opts.holdMs);
+  }
+
+  private async send(text: string, holdMsIn: number | undefined): Promise<RawNotify> {
+    const holdMs = Math.max(1500, Math.min(20000, Math.round(holdMsIn ?? 6000)));
 
     const dir = await findRuntimeDir();
     if (!dir) return { ok: false, error: 'SteamVR (openvr_api.dll) not found' };

@@ -9,6 +9,7 @@ import {
   Menu,
   nativeImage,
   dialog,
+  Notification,
   type IpcMainInvokeEvent,
 } from 'electron';
 import path from 'path';
@@ -30,9 +31,11 @@ import { AutoResponder } from './autoresponder';
 import { SpeechRecognizer } from './stt';
 import { LyricsService } from './lyrics';
 import { VRActivityProbe } from './vrActivity';
-import { VrchatLog } from './vrchatLog';
+import { VrchatLog, type LogPlayerEvent, type LogWorldEvent } from './vrchatLog';
 import { VrchatProcessWatcher } from './vrchatWatch';
 import { VRNotifier } from './vrNotify';
+import { SessionRecorder, SessionHistory, recapNotifyText } from './sessionRecap';
+import { FriendAlerter } from './friendAlerts';
 import { OverlayService, type OverlayButton } from './overlay';
 import { DiscordPresence, fillDiscordTemplate } from './discord';
 import { runSystemCheck } from './health';
@@ -110,6 +113,18 @@ const vrchatWatch = new VrchatProcessWatcher();
 let liveAutoStartedByVrchat = false;
 // SteamVR in-headset toast notifier (PCVR only).
 const vrNotifier = new VRNotifier();
+// Session recap: collects the current VRChat session from the log + media
+// reader; finished sessions go to userData/sessions.json.
+const sessionRecorder = new SessionRecorder();
+const sessionHistory = new SessionHistory(() =>
+  path.join(app.getPath('userData'), 'sessions.json'),
+);
+let sessionSongTimer: NodeJS.Timeout | null = null;
+// Friend alerts: toast when someone on the list joins your instance.
+const friendAlerts = new FriendAlerter({
+  config: () => store.get().friendAlerts,
+  send: (text) => void alertUser(text),
+});
 // SteamVR dashboard control overlay. `native/` holds the C# sources — in a
 // packaged build they're shipped via electron-builder extraResources.
 const overlay = new OverlayService(() =>
@@ -568,9 +583,89 @@ function reconfigureVrchatWatch(settings: AppSettings): void {
     moduleEnabled(settings, 'session') ||
     moduleEnabled(settings, 'afk') ||
     settings.autoResponder?.enabled === true ||
-    settings.discord?.enabled === true; // {session} + the elapsed timer
+    settings.discord?.enabled === true || // {session} + the elapsed timer
+    settings.sessionRecap?.enabled === true; // a session ends when VRChat closes
   if (needed) vrchatWatch.start();
   else vrchatWatch.stop();
+}
+
+// ---- Session recap + friend alerts -------------------------------------
+
+/** VRChat's last VRMode parameter (0 = desktop, 1 = VR); null = unknown. */
+let vrchatVrMode: number | null = null;
+let steamVrSeen: { at: number; running: boolean } | null = null;
+
+/** Is SteamVR already up (vrserver.exe)? A headset toast while it's closed
+ *  would LAUNCH SteamVR, so this is checked first. Cached for 15 s. */
+function steamVrRunning(): Promise<boolean> {
+  if (process.platform !== 'win32') return Promise.resolve(false);
+  if (steamVrSeen && Date.now() - steamVrSeen.at < 15_000) {
+    return Promise.resolve(steamVrSeen.running);
+  }
+  return new Promise((resolve) => {
+    execFile(
+      'tasklist',
+      ['/FI', 'IMAGENAME eq vrserver.exe', '/FO', 'CSV', '/NH'],
+      { windowsHide: true, timeout: 5000 },
+      (_err, stdout) => {
+        const running = /vrserver\.exe/i.test(String(stdout || ''));
+        steamVrSeen = { at: Date.now(), running };
+        resolve(running);
+      },
+    );
+  });
+}
+
+/** Tell the player something: a toast in the headset when they're playing
+ *  in VR with SteamVR up, otherwise a Windows notification. `desktopToo`
+ *  also leaves a Windows notification (kept in the notification centre). */
+async function alertUser(
+  text: string,
+  opts: { title?: string; desktopToo?: boolean } = {},
+): Promise<void> {
+  let shownInHeadset = false;
+  if (vrchatVrMode !== 0 && (await steamVrRunning())) {
+    const r = await vrNotifier.notify(text, {
+      queue: true,
+      holdMs: (store.get().vrNotifications?.durationSec ?? 6) * 1000,
+    });
+    shownInHeadset = r.ok;
+  }
+  if ((shownInHeadset && !opts.desktopToo) || !Notification.isSupported()) return;
+  new Notification({ title: opts.title ?? "Uv's Chat Box", body: text }).show();
+}
+
+/** VRChat closed: save the session's recap and show its summary. */
+async function finishSession(startedAt: number | null): Promise<void> {
+  const s = store.get();
+  if (!s.sessionRecap?.enabled) {
+    sessionRecorder.reset();
+    return;
+  }
+  const recap = sessionRecorder.finish(startedAt, Date.now());
+  if (!recap) return;
+  await sessionHistory.add(recap);
+  win?.webContents.send(IPC.SESSIONS_UPDATED);
+  log.info(`[sessionRecap] saved: ${recapNotifyText(recap).replace(/\n/g, ' | ')}`);
+  if (s.sessionRecap.notify) {
+    void alertUser(recapNotifyText(recap), { title: 'Session recap', desktopToo: true });
+  }
+}
+
+/** The session in progress, when VRChat is running and anything happened. */
+function currentSession(): import('../shared/types').SessionRecap | null {
+  const live = vrchatWatch.isRunning() || vrchatLog.getSnapshot().inWorld;
+  if (!live || !sessionRecorder.hasData()) return null;
+  return sessionRecorder.snapshot(vrchatWatch.runningSince(), Date.now());
+}
+
+/** Note the current track for the recap (every 20 s while VRChat runs). The
+ *  live loop's last read is reused when it's polling media anyway. */
+async function sampleSessionSong(): Promise<void> {
+  const s = store.get();
+  if (!s.sessionRecap?.enabled || !vrchatWatch.isRunning()) return;
+  const m = liveTimer && moduleEnabled(s, 'media') ? lastMedia : await media.collect();
+  if (m?.playing && m.title) sessionRecorder.onSong(m.title, m.artist);
 }
 
 // ---- SteamVR overlay control panel -------------------------------------
@@ -663,6 +758,8 @@ function vrchatLogNeeded(s: AppSettings): boolean {
   const d = s.discord;
   return (
     s.vrchatLog?.enabled === true ||
+    s.sessionRecap?.enabled === true ||
+    (s.friendAlerts?.enabled === true && s.friendAlerts.names.length > 0) ||
     (d?.enabled === true && DISCORD_LOG_TOKENS.test(`${d.details ?? ''} ${d.state ?? ''}`))
   );
 }
@@ -1649,6 +1746,21 @@ function registerIpc(): void {
     }),
   );
 
+  // ---- Session recap + friend alerts ----
+  safeHandle(IPC.SESSIONS_LIST, null, async () => ({
+    current: currentSession(),
+    history: await sessionHistory.list(),
+  }));
+  safeHandle(IPC.SESSIONS_CLEAR, null, async () => {
+    await sessionHistory.clear();
+    return true;
+  });
+  safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
+    await alertUser('👋 Test: a friend joined your instance');
+    return true;
+  });
+  safeHandle(IPC.APP_VERSION, null, () => app.getVersion());
+
   // ---- Settings backups -----------------------------------------------
   safeHandle(IPC.BACKUPS_LIST, null, () => store.listBackups());
   safeHandle(IPC.BACKUPS_RESTORE, null, async (name) => {
@@ -1962,11 +2074,17 @@ function wireEventSources(): void {
   osc.on('vrchat-afk', (e: { afk: boolean; at: number }) => {
     afkDet.setVrchatAfk(e.afk);
   });
-  osc.on('vrchat-vrmode', (mode: number) => afkDet.setVrchatVrMode(mode));
-  // VRChat closed: its last AFK / VRMode values no longer apply.
-  vrchatWatch.on('stopped', () => {
+  osc.on('vrchat-vrmode', (mode: number) => {
+    afkDet.setVrchatVrMode(mode);
+    vrchatVrMode = mode;
+  });
+  // VRChat closed: its last AFK / VRMode values no longer apply, and the
+  // session is over (recap).
+  vrchatWatch.on('stopped', (startedAt: number | null) => {
     afkDet.resetVrchat();
     osc.resetAudio();
+    void finishSession(startedAt);
+    vrchatVrMode = null;
   });
 
   // Live OSC parameter monitor (spec §12).
@@ -2208,6 +2326,21 @@ app.whenReady().then(async () => {
   registerHotkeys();
   startRefreshLoop();
   autoResponder.start();
+  // Session recap + friend alerts ride on the VRChat log's events. A new log
+  // file means a new VRChat session (or the reader re-reading from the top).
+  vrchatLog.on('file', () => sessionRecorder.reset());
+  vrchatLog.on('self', (name: string) => sessionRecorder.setSelf(name));
+  vrchatLog.on('world', (e: LogWorldEvent) => {
+    sessionRecorder.onWorld(e);
+    friendAlerts.onWorld(e.at);
+  });
+  vrchatLog.on('leftRoom', () => friendAlerts.onLeftRoom());
+  vrchatLog.on('join', (e: LogPlayerEvent) => {
+    sessionRecorder.onJoin(e.name);
+    friendAlerts.onJoin(e);
+  });
+  vrchatLog.on('leave', (e: LogPlayerEvent) => friendAlerts.onLeave(e));
+  sessionSongTimer = setInterval(() => void sampleSessionSong(), 20_000);
   if (vrchatLogNeeded(settings)) vrchatLog.start();
 
   // Auto-start/stop the live loop with VRChat.exe. Only a loop the watcher
@@ -2267,6 +2400,8 @@ app.on('window-all-closed', () => {
   stopRefreshLoop();
   autoResponder?.stop();
   vrchatWatch.stop();
+  friendAlerts.dispose();
+  if (sessionSongTimer) clearInterval(sessionSongTimer);
   overlay.stop();
   batterySvc.dispose();
   media.dispose();

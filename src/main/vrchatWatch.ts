@@ -65,10 +65,13 @@ export class VrchatProcessWatcher extends EventEmitter {
             log.info('[vrchatWatch] VRChat started');
             this.emit('started');
           } else if (!nowRunning && this.running) {
+            // Listeners get when the session began (the session recap needs
+            // it, and `since` is already cleared by the time they run).
+            const startedAt = this.since;
             this.running = false;
             this.since = null;
             log.info('[vrchatWatch] VRChat exited');
-            this.emit('stopped');
+            this.emit('stopped', startedAt);
           }
           resolve();
         },

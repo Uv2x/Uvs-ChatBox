@@ -85,6 +85,16 @@ export interface ChatboxApi {
   installUpdate(): Promise<boolean>;
   getDiscordStatus(): Promise<{ state: string; error: string }>;
   onDiscordStatus(cb: (s: { state: string; error: string }) => void): () => void;
+  // Session recap + friend alerts.
+  sessionsList(): Promise<{
+    current: import('../shared/types').SessionRecap | null;
+    history: import('../shared/types').SessionRecap[];
+  }>;
+  sessionsClear(): Promise<boolean>;
+  onSessionsUpdated(cb: () => void): () => void;
+  friendAlertTest(): Promise<boolean>;
+  // "What's new" after an update.
+  appVersion(): Promise<string>;
   // Whisper STT.
   whisperPushPcm(buf: ArrayBuffer): Promise<boolean>;
   whisperDownload(modelChoice: string): Promise<{ ok: boolean; path?: string; error?: string }>;

@@ -284,6 +284,10 @@ const DEFAULTS: AppSettings = {
   vrchatLog: {
     enabled: false,
   },
+  // Headset/desktop alert when someone on the list joins your instance.
+  friendAlerts: { enabled: false, names: [] as string[], onLeave: false },
+  // Per-session summary (time, worlds, people, songs) + local history.
+  sessionRecap: { enabled: false, notify: true },
   // Anthropic / Claude AI client. OFF by default — costs money. User
   // enables in Settings → AI by pasting an API key. Default model is
   // opus-4-7 (per Claude API skill guidance); haiku-4-5 is the cheap
@@ -609,6 +613,14 @@ export class SettingsStore {
         ...(over.secondaryCycle || {}),
       },
       vrchatLog: { ...(base.vrchatLog ?? { enabled: false }), ...(over.vrchatLog || {}) },
+      friendAlerts: {
+        ...(base.friendAlerts ?? { enabled: false, names: [], onLeave: false }),
+        ...(over.friendAlerts || {}),
+      },
+      sessionRecap: {
+        ...(base.sessionRecap ?? { enabled: false, notify: true }),
+        ...(over.sessionRecap || {}),
+      },
       // AI: shallow-merge each subkey so partial saves don't drop fields
       // we just added. `features` deep-merges separately so existing users
       // pick up new per-feature toggles on next load.

@@ -252,10 +252,167 @@ test('chatbox text is clamped to 144 UTF-16 units without splitting an emoji', (
   assert.equal(OscManager.clampTo('short', 144), 'short');
 });
 
+// ---------------------------------------------------------------- VRChat log events
+const LOG = (time, msg) => `2026.12.13 ${time} Log        -  [Behaviour] ${msg}`;
+const at = (time) => new Date(`2026-12-13T${time}`).getTime(); // local time, like VRChat
+
+test('the VRChat log reader reports worlds, joins, leaves and your own name', () => {
+  const { VrchatLog, logLineTime } = require(path.join(dist, 'vrchatLog.js'));
+  const reader = new VrchatLog(fs.mkdtempSync(path.join(os.tmpdir(), 'uvs-log-')));
+  const events = [];
+  for (const name of ['world', 'join', 'leave', 'self', 'leftRoom']) {
+    reader.on(name, (e) => events.push([name, e]));
+  }
+  const feed = (line) => reader.processLine(line);
+
+  assert.equal(logLineTime(LOG('20:00:05', 'x')), at('20:00:05'));
+  feed(LOG('20:00:05', 'Entering Room: Example World'));
+  feed(LOG('20:00:06', 'Joining wrld_1234abcd-0000:56789~friends(usr_aaaa)~region(eu)'));
+  feed(LOG('20:00:10', 'Initialized PlayerAPI "Me" is local'));
+  feed(LOG('20:00:11', 'OnPlayerJoined Alice (usr_alice)'));
+  feed(LOG('20:00:12', 'OnPlayerJoined Bob (2)'));
+  feed(LOG('20:30:00', 'OnPlayerLeft Alice (usr_alice)'));
+  feed(LOG('20:40:00', 'OnLeftRoom'));
+
+  assert.deepEqual(events, [
+    ['world', { name: 'Example World', instanceType: 'friends', at: at('20:00:05') }],
+    ['self', 'Me'],
+    ['join', { name: 'Alice', userId: 'usr_alice', at: at('20:00:11') }],
+    ['join', { name: 'Bob (2)', userId: '', at: at('20:00:12') }],
+    ['leave', { name: 'Alice', userId: 'usr_alice', at: at('20:30:00') }],
+    ['leftRoom', at('20:40:00')],
+  ]);
+  assert.equal(reader.getSnapshot().playerCount, 0);
+});
+
+// ---------------------------------------------------------------- session recap
+test('session recap: time per world, people without you, songs once', () => {
+  const { SessionRecorder, recapSummary, recapNotifyText } = require(
+    path.join(dist, 'sessionRecap.js'),
+  );
+  const rec = new SessionRecorder();
+  rec.onJoin('Me');
+  rec.onWorld({ name: 'Home', instanceType: 'invite', at: at('20:00:00') });
+  rec.onJoin('Alice');
+  rec.onJoin('alice'); // same person, different capitals
+  rec.setSelf('Me');
+  rec.onWorld({ name: 'Club', instanceType: 'public', at: at('20:15:00') });
+  rec.onJoin('Bob');
+  rec.onSong('Song A', 'Artist');
+  rec.onSong('Song A', 'Artist');
+  rec.onSong('Song B', '');
+
+  const r = rec.finish(at('19:55:00'), at('21:20:00'));
+  assert.deepEqual(
+    r.worlds.map((w) => [w.name, w.minutes]),
+    [
+      ['Home', 15],
+      ['Club', 65],
+    ],
+  );
+  assert.deepEqual(r.people, ['Alice', 'Bob']);
+  assert.equal(r.songs.length, 2);
+  assert.equal(recapSummary(r), '1h 25m · 2 worlds · 2 people · 2 songs');
+  assert.equal(recapNotifyText(r).split('\n')[1], 'Most time in Club (1h 5m)');
+  assert.equal(rec.hasData(), false, 'finishing starts a fresh session');
+  // A launch that closed within a minute, with no world, isn't kept.
+  assert.equal(rec.finish(at('22:00:00'), at('22:01:00')), null);
+});
+
+test('session history keeps newest first and can be cleared', async () => {
+  const { SessionHistory } = require(path.join(dist, 'sessionRecap.js'));
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'uvs-hist-')), 'sessions.json');
+  const recap = (id) => ({ id, startedAt: 1, endedAt: 2, worlds: [], people: [], songs: [] });
+  let h = new SessionHistory(() => file);
+  assert.deepEqual(await h.list(), []);
+  await h.add(recap('a'));
+  await h.add(recap('b'));
+  h = new SessionHistory(() => file); // read back from disk
+  assert.deepEqual(
+    (await h.list()).map((r) => r.id),
+    ['b', 'a'],
+  );
+  await h.clear();
+  assert.deepEqual(await new SessionHistory(() => file).list(), []);
+});
+
+// ---------------------------------------------------------------- friend alerts
+test('friend alerts: who is here, who joined, and no noise', () => {
+  const { FriendAlerter, isFriend } = require(path.join(dist, 'friendAlerts.js'));
+  assert.equal(isFriend(['ALICE'], 'alice', ''), true);
+  assert.equal(isFriend(['usr_abc'], 'Someone', 'usr_abc'), true);
+  assert.equal(isFriend(['Alice'], 'Bob', 'usr_x'), false);
+
+  const sent = [];
+  let now = at('20:00:00');
+  const cfg = { enabled: true, names: ['Alice', 'Bob', 'Carol'], onLeave: true };
+  const fa = new FriendAlerter({ config: () => cfg, send: (t) => sent.push(t), now: () => now });
+  const ev = (name, time) => ({ name, userId: '', at: at(time) });
+
+  // Replayed history (app started mid-session): tracked, never announced.
+  fa.onWorld(at('18:00:00'));
+  fa.onJoin(ev('Alice', '18:00:03'));
+  fa.flush();
+  assert.deepEqual(sent, []);
+
+  // Entering an instance: friends already there come as one "here" toast.
+  now = at('20:00:05');
+  fa.onWorld(at('20:00:00'));
+  fa.onJoin(ev('Alice', '20:00:02'));
+  fa.onJoin(ev('Bob', '20:00:03'));
+  fa.onJoin(ev('Dave', '20:00:03')); // not on the list
+  fa.flush();
+  assert.deepEqual(sent, ['👥 Alice and Bob are here']);
+
+  // Later arrivals and departures.
+  now = at('20:10:01');
+  fa.onJoin(ev('Carol', '20:10:00'));
+  fa.onJoin(ev('Carol', '20:10:00')); // duplicate line
+  fa.onLeave(ev('Bob', '20:10:01'));
+  fa.flush();
+  assert.equal(sent[1], '👋 Carol joined\n🚪 Bob left');
+
+  // Leaving the world yourself isn't everyone "leaving".
+  fa.onLeave(ev('Alice', '20:10:01'));
+  fa.onLeftRoom();
+  fa.flush();
+  assert.equal(sent.length, 2);
+  fa.dispose();
+});
+
+// ---------------------------------------------------------------- What's new
+test("What's new: notes for every release, shown once per update", () => {
+  const { CHANGELOG, whatsNew, compareVersions } = require(
+    path.join(__dirname, '..', 'dist', 'shared', 'changelog.js'),
+  );
+  const { version } = require(path.join(__dirname, '..', 'package.json'));
+  assert.ok(
+    CHANGELOG.some((e) => e.version === version),
+    `add release notes for v${version} to src/shared/changelog.ts`,
+  );
+  assert.equal(compareVersions('1.10.0', '1.9.2'), 1);
+  const newest = CHANGELOG[0].version;
+  assert.deepEqual(whatsNew(newest, newest, false), [], 'already seen');
+  assert.deepEqual(whatsNew(undefined, newest, true), [], 'fresh install: the tour covers it');
+  assert.deepEqual(
+    whatsNew(undefined, newest, false).map((e) => e.version),
+    [newest],
+    'updated from a version without this window: just the newest notes',
+  );
+  const oldest = CHANGELOG[CHANGELOG.length - 1].version;
+  assert.equal(whatsNew(oldest, newest, false).length, CHANGELOG.length - 1);
+});
+
 // ---------------------------------------------------------------- Discord presence
 test('Discord presence tokens fill in, and empty ones drop out', () => {
   const { fillDiscordTemplate } = require(path.join(dist, 'discord.js'));
-  const vals = { status: '🟢 Available', title: 'Hello', artist: 'Adele', world: '', time: '21:05' };
+  const vals = {
+    status: '🟢 Available',
+    title: 'Hello',
+    artist: 'Adele',
+    world: '',
+    time: '21:05',
+  };
   assert.equal(fillDiscordTemplate('{status} · {time}', vals), '🟢 Available · 21:05');
   assert.equal(fillDiscordTemplate('♪ {title} — {artist}', vals), '♪ Hello — Adele');
   assert.equal(fillDiscordTemplate('In {world} {unknown}', vals), 'In');

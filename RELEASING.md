@@ -29,6 +29,11 @@ npm version patch --no-git-tag-version   # 1.1.0 → 1.1.1  (bug fixes)
 npm version minor --no-git-tag-version   # 1.1.0 → 1.2.0  (new features)
 ```
 
+Then add the release notes to the top of `CHANGELOG` in
+`src/shared/changelog.ts` (same version number, today's date, one short line
+per change). Users see them once in the **What's new** window after updating,
+and `npm test` fails if the new version has no notes.
+
 ### 2. Test, then build the installer
 
 ```powershell

@@ -28,6 +28,9 @@ import { StatusTab } from './statusTab';
 import { HealthPanel } from './healthPanel';
 import { UpdateBanner } from './updateBanner';
 import { BatteryPanel, VrNotifyPanel, VrOverlayPanel, DiscordPanel } from './vrcoscPanels2';
+import { FriendAlertsPanel, SessionRecapPanel } from './socialPanels';
+import { WhatsNewModal } from './whatsNew';
+import { whatsNew, recentChanges, type ChangelogEntry } from '../shared/changelog';
 
 /** Sub-modules inside the Features tab. Adding a new feature later means
  *  one row here + one gated section in the JSX below. The icons match each
@@ -236,6 +239,10 @@ export function App() {
    *  on first launch (when settings.featureToggles.onboarded is falsy) and
    *  re-openable via a button in Settings. */
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  /** "What's new" window: the entries to show (null = closed), and the app
+   *  version they belong to (saved as lastSeenVersion on close). */
+  const [whatsNewOpen, setWhatsNewOpen] = useState<readonly ChangelogEntry[] | null>(null);
+  const [appVersion, setAppVersion] = useState('');
 
   /** Dictation UI state: 'idle' | 'starting' | 'listening' | 'error'.
    *  'starting' covers the window between clicking the mic and the recognizer
@@ -264,6 +271,19 @@ export function App() {
       // user dismisses it (Got it / Skip / Esc), the flag flips true and
       // we won't pop up again unless they reopen it from Settings.
       if (!s.featureToggles?.onboarded) setOnboardingOpen(true);
+      // After an update, show what changed — once per version.
+      void window.chatbox.appVersion().then((v) => {
+        if (cancelled) return;
+        setAppVersion(v);
+        const entries = whatsNew(s.lastSeenVersion, v, !s.featureToggles?.onboarded);
+        if (entries.length > 0) {
+          setWhatsNewOpen(entries);
+        } else if (s.lastSeenVersion !== v) {
+          // Fresh install (the welcome tour covers it): just remember the version.
+          setSettings((cur) => (cur ? { ...cur, lastSeenVersion: v } : cur));
+          void window.chatbox.saveSettings({ ...s, lastSeenVersion: v });
+        }
+      });
     });
     const off = window.chatbox.onLiveUpdate((p: LiveUpdatePayload) => {
       if (p.preview) setPreview(p.preview);
@@ -1355,6 +1375,14 @@ export function App() {
                   {featureModule === 'discord' && (
                     <DiscordPanel settings={settings} onPersist={persist} />
                   )}
+
+                  {featureModule === 'recap' && (
+                    <SessionRecapPanel settings={settings} onPersist={persist} />
+                  )}
+
+                  {featureModule === 'friends' && (
+                    <FriendAlertsPanel settings={settings} onPersist={persist} />
+                  )}
                 </div>
               </div>
             )}
@@ -1514,6 +1542,7 @@ export function App() {
                 onPersist={persist}
                 flash={flash}
                 onShowTour={() => setOnboardingOpen(true)}
+                onShowWhatsNew={() => setWhatsNewOpen(recentChanges(appVersion))}
               />
             )}
           </section>
@@ -1536,6 +1565,20 @@ export function App() {
           settings={settings}
           onPersist={persist}
           onClose={() => setOnboardingOpen(false)}
+        />
+      )}
+
+      {/* "What's new" after an update (or reopened from Settings). Closing
+          it remembers this version so it shows once per update. */}
+      {whatsNewOpen && !onboardingOpen && (
+        <WhatsNewModal
+          entries={whatsNewOpen}
+          onClose={() => {
+            setWhatsNewOpen(null);
+            if (appVersion && settings.lastSeenVersion !== appVersion) {
+              void persist({ ...settings, lastSeenVersion: appVersion });
+            }
+          }}
         />
       )}
     </div>

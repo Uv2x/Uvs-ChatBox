@@ -117,8 +117,10 @@ export function SettingsPanel(props: {
   /** Optional — parent passes this to let Settings re-open the onboarding
    *  tour. Falls back to a no-op when not provided. */
   onShowTour?: () => void;
+  /** Optional — reopens the "What's new" window. */
+  onShowWhatsNew?: () => void;
 }) {
-  const { settings, onPersist, flash, onShowTour } = props;
+  const { settings, onPersist, flash, onShowTour, onShowWhatsNew } = props;
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [group, setGroup] = useState<SettingsGroup>('general');
   // Whether app.setLoginItemSettings says the app is registered to launch
@@ -655,7 +657,9 @@ export function SettingsPanel(props: {
                   >
                     <option value="claude-opus-5-5">Opus 5.5 — best (default)</option>
                     <option value="claude-sonnet-5-5">Sonnet 5.5 — fast + smart, costs less</option>
-                    <option value="claude-haiku-5-5">Haiku 5.5 — cheapest, plenty for one line</option>
+                    <option value="claude-haiku-5-5">
+                      Haiku 5.5 — cheapest, plenty for one line
+                    </option>
                   </select>
                 </label>
                 <AiTestButton flash={flash} />
@@ -691,6 +695,11 @@ export function SettingsPanel(props: {
             <span className="set-hint">
               Version {update?.currentVersion || '—'} · {updateLabel(update)}
             </span>
+            {onShowWhatsNew && (
+              <button className="btn ghost tiny" onClick={onShowWhatsNew}>
+                🆕 What&apos;s new
+              </button>
+            )}
             {update?.downloading ? (
               <div className="update-progress grow">
                 <div style={{ width: `${update.percent ?? 0}%` }} />

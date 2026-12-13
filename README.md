@@ -36,7 +36,15 @@ anything you type — kept fresh while you play.
   auto-start when VRChat launches.
 - Discord Rich Presence, 13 themes plus a theme editor and custom backgrounds.
 
+**Your VRChat sessions** (read from VRChat's log on this PC — no login)
+- 👋 **Friend Alerts**: a headset toast (or Windows notification) when someone
+  on your list joins your instance, and optionally when they leave.
+- 📊 **Session Recap**: when VRChat closes, how long you played, the worlds you
+  visited, who you met and the songs you heard — with a history of past
+  sessions, kept only on your PC.
+
 **Looking after itself**
+- 🆕 **What's new** appears once after each update (and from Settings).
 - 🩺 **System Check** shows every outside service with a plain-English fix.
 - **Auto-updates** from GitHub Releases: a banner offers Download → Restart.
 - Settings backup, export and import.
