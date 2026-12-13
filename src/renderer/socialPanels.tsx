@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import type { AppSettings, SessionRecap } from '../shared/types';
 import { durationText, recapSummary } from '../shared/recapText';
+import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 
 type Persist = (next: AppSettings) => void;
 type Sessions = { current: SessionRecap | null; history: SessionRecap[] };
@@ -75,73 +76,72 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
 
   return (
     <div className="feat">
-      <h3>👋 Friend Alerts</h3>
-      <p className="small muted">
-        Tells you when someone on your list <b>joins your instance</b> — in your headset when you
-        play in VR, otherwise as a Windows notification. Names come from VRChat&apos;s log on this
-        PC, so there&apos;s no login, but it doesn&apos;t work on a standalone Quest.
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfg.enabled}
-          onChange={(e) => save({ enabled: e.target.checked })}
-        />
-        Alert me when these people join
-      </label>
+      <FeatureHead
+        id="friends"
+        title="Friend Alerts"
+        desc={
+          <>
+            Tells you when someone on your list <b>joins your instance</b> — in your headset when
+            you play in VR, otherwise as a Windows notification. Names come from VRChat&apos;s log
+            on this PC, so there&apos;s no login, but it doesn&apos;t work on a standalone Quest.
+          </>
+        }
+        toggle={{
+          on: cfg.enabled,
+          onChange: (enabled) => save({ enabled }),
+          title: 'Alert me when these people join',
+        }}
+      />
 
-      <div style={{ opacity: cfg.enabled ? 1 : 0.5 }}>
-        <label className="small mt" style={{ display: 'block' }}>
-          Names, one per line — as they appear in VRChat (capitals don&apos;t matter)
-          <textarea
-            rows={6}
-            disabled={!cfg.enabled}
-            value={draft}
-            placeholder={'Alice\nBob'}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => {
-              const names = parseNames(draft);
-              if (names.join('\n') !== namesKey) save({ names });
-              else setDraft(namesKey);
-            }}
-            style={{ width: '100%', marginTop: 4 }}
-          />
-        </label>
-
-        {cfg.enabled && suggestions.length > 0 && (
-          <div className="mt">
-            <div className="small muted">People in your session — click to add:</div>
-            <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
-              {suggestions.map((p) => (
-                <button
-                  key={p}
-                  className="btn ghost tiny"
-                  onClick={() => save({ names: [...cfg.names, p] })}
-                >
-                  + {p}
-                </button>
-              ))}
+      <FeatGrid>
+        <FeatSection title="People">
+          <Field label="Names, one per line — as they appear in VRChat (capitals don't matter)">
+            <textarea
+              rows={6}
+              disabled={!cfg.enabled}
+              value={draft}
+              placeholder={'Alice\nBob'}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => {
+                const names = parseNames(draft);
+                if (names.join('\n') !== namesKey) save({ names });
+                else setDraft(namesKey);
+              }}
+            />
+          </Field>
+          {cfg.enabled && suggestions.length > 0 && (
+            <div>
+              <div className="small muted">People in your session — click to add:</div>
+              <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                {suggestions.map((p) => (
+                  <button
+                    key={p}
+                    className="btn ghost tiny"
+                    onClick={() => save({ names: [...cfg.names, p] })}
+                  >
+                    + {p}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </FeatSection>
 
-        <label className="chk mt">
-          <input
-            type="checkbox"
+        <FeatSection title="Options">
+          <Check
             disabled={!cfg.enabled}
             checked={cfg.onLeave}
-            onChange={(e) => save({ onLeave: e.target.checked })}
+            onChange={(onLeave) => save({ onLeave })}
+            label="Also when they leave"
           />
-          Also when they leave
-        </label>
-      </div>
-
-      <div className="row mt">
-        <button className="btn ghost" onClick={() => void runTest()}>
-          🔔 Send a test alert
-        </button>
-      </div>
-      {result && <p className="small mt">{result}</p>}
+          <div className="row">
+            <button className="btn ghost" onClick={() => void runTest()}>
+              Send a test alert
+            </button>
+          </div>
+          {result && <p className="small">{result}</p>}
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }
@@ -221,62 +221,66 @@ export function SessionRecapPanel(props: { settings: AppSettings; onPersist: Per
 
   return (
     <div className="feat">
-      <h3>📊 Session Recap</h3>
-      <p className="small muted">
-        When VRChat closes, see how long you played, the worlds you visited, the people you shared
-        an instance with and the songs you heard. Read from VRChat&apos;s log and your music app;
-        saved only on this PC.
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfg.enabled}
-          onChange={(e) => save({ enabled: e.target.checked })}
-        />
-        Record my VRChat sessions
-      </label>
-      <label className="chk mt" style={{ opacity: cfg.enabled ? 1 : 0.5 }}>
-        <input
-          type="checkbox"
-          disabled={!cfg.enabled}
-          checked={cfg.notify}
-          onChange={(e) => save({ notify: e.target.checked })}
-        />
-        Show the summary when VRChat closes
-      </label>
+      <FeatureHead
+        id="recap"
+        title="Session Recap"
+        desc={
+          <>
+            When VRChat closes, see how long you played, the worlds you visited, the people you
+            shared an instance with and the songs you heard. Saved only on this PC.
+          </>
+        }
+        toggle={{
+          on: cfg.enabled,
+          onChange: (enabled) => save({ enabled }),
+          title: 'Record my VRChat sessions',
+        }}
+      />
 
-      {cfg.enabled && sessions.current && (
-        <div className="mt">
-          <h4 style={{ margin: '12px 0 4px' }}>🟢 This session so far</h4>
-          <div className="small">{recapSummary(sessions.current)}</div>
-          <RecapDetails r={sessions.current} />
-        </div>
-      )}
+      <FeatGrid>
+        <FeatSection title="Options">
+          <Check
+            disabled={!cfg.enabled}
+            checked={cfg.notify}
+            onChange={(notify) => save({ notify })}
+            label="Show the summary when VRChat closes"
+            hint="Read from VRChat's log and your music app."
+          />
+        </FeatSection>
 
-      <h4 style={{ margin: '16px 0 4px' }}>Past sessions</h4>
-      {sessions.history.length === 0 ? (
-        <p className="small muted">
-          {cfg.enabled
-            ? 'Your first recap appears here after you close VRChat.'
-            : 'Turn recording on to start keeping recaps.'}
-        </p>
-      ) : (
-        <>
-          {sessions.history.map((r) => (
-            <details key={r.id} style={{ margin: '6px 0' }}>
-              <summary className="small" style={{ cursor: 'pointer' }}>
-                <b>{when(r.startedAt)}</b> <span className="muted">· {recapSummary(r)}</span>
-              </summary>
-              <RecapDetails r={r} />
-            </details>
-          ))}
-          <div className="row mt">
-            <button className="btn ghost tiny" onClick={() => void clearAll()}>
-              🗑️ Clear history
-            </button>
-          </div>
-        </>
-      )}
+        {cfg.enabled && sessions.current && (
+          <FeatSection title="This session so far">
+            <div className="small">{recapSummary(sessions.current)}</div>
+            <RecapDetails r={sessions.current} />
+          </FeatSection>
+        )}
+
+        <FeatSection title="Past sessions" wide>
+          {sessions.history.length === 0 ? (
+            <p className="fs-empty">
+              {cfg.enabled
+                ? 'Your first recap appears here after you close VRChat.'
+                : 'Turn recording on to start keeping recaps.'}
+            </p>
+          ) : (
+            <>
+              {sessions.history.map((r) => (
+                <details key={r.id} className="recap-item">
+                  <summary className="small">
+                    <b>{when(r.startedAt)}</b> <span className="muted">· {recapSummary(r)}</span>
+                  </summary>
+                  <RecapDetails r={r} />
+                </details>
+              ))}
+              <div className="row">
+                <button className="btn ghost tiny" onClick={() => void clearAll()}>
+                  Clear history
+                </button>
+              </div>
+            </>
+          )}
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }

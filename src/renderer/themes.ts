@@ -13,6 +13,58 @@ export interface Theme {
 }
 
 export const THEMES: Theme[] = [
+  // Noir + Ivory: the luxury pair (warm onyx / ivory paper, one champagne
+  // gold accent, serif display type). Noir is the default for new installs.
+  {
+    id: 'noir',
+    name: 'Noir',
+    blurb: 'Warm onyx · champagne gold',
+    preview: ['#C9A96E', '#93B08E', '#EDE6DA'],
+    dark: true,
+    vars: {
+      '--bg': '#0E0D0B',
+      '--bg-2': '#131210',
+      '--panel': '#191714',
+      '--panel-2': '#211E1A',
+      '--line': '#2C2823',
+      '--text': '#EDE6DA',
+      '--muted': '#A39B8E',
+      '--accent': '#C9A96E',
+      '--accent-2': '#DCC296',
+      '--accent-3': '#8C7448',
+      '--ok': '#93B08E',
+      '--danger': '#CF928C',
+      '--warn': '#D4A65E',
+      '--accent-ink': '#16130E',
+      '--glow': 'none',
+      '--app-bg': '#0E0D0B',
+    },
+  },
+  {
+    id: 'ivory',
+    name: 'Ivory',
+    blurb: 'Warm paper · antique gold',
+    preview: ['#7D5F27', '#4D7748', '#1E1B17'],
+    dark: false,
+    vars: {
+      '--bg': '#F4EFE6',
+      '--bg-2': '#EEE8DD',
+      '--panel': '#FBF8F2',
+      '--panel-2': '#F3EDE3',
+      '--line': '#E0D7C8',
+      '--text': '#1E1B17',
+      '--muted': '#6B6358',
+      '--accent': '#7D5F27',
+      '--accent-2': '#94743A',
+      '--accent-3': '#5E471C',
+      '--ok': '#4D7748',
+      '--danger': '#A5544E',
+      '--warn': '#9C6A1F',
+      '--accent-ink': '#FBF8F2',
+      '--glow': 'none',
+      '--app-bg': '#F4EFE6',
+    },
+  },
   {
     id: 'obsidian',
     name: 'Obsidian',
@@ -44,6 +96,8 @@ export const THEMES: Theme[] = [
     preview: ['#ff3d8b', '#00e5ff', '#b14bff'],
     dark: true,
     vars: {
+      '--font-display': "'Orbitron', sans-serif",
+      '--brand-size': '13px',
       '--bg': '#0d0b14',
       '--bg-2': '#14101f',
       '--panel': '#181327',
@@ -116,6 +170,8 @@ export const THEMES: Theme[] = [
     preview: ['#00ff7f', '#39ff14', '#00c46a'],
     dark: true,
     vars: {
+      '--font-display': "'Orbitron', sans-serif",
+      '--brand-size': '13px',
       '--bg': '#020803',
       '--bg-2': '#04110a',
       '--panel': '#06150c',
@@ -236,6 +292,8 @@ export const THEMES: Theme[] = [
     preview: ['#c6ff00', '#7cff5a', '#aef000'],
     dark: true,
     vars: {
+      '--font-display': "'Orbitron', sans-serif",
+      '--brand-size': '13px',
       '--bg': '#0c0f06',
       '--bg-2': '#13180a',
       '--panel': '#181f0d',
@@ -260,6 +318,8 @@ export const THEMES: Theme[] = [
     preview: ['#ff77e1', '#7af0ff', '#a98bff'],
     dark: true,
     vars: {
+      '--font-display': "'Orbitron', sans-serif",
+      '--brand-size': '13px',
       '--bg': '#120e1f',
       '--bg-2': '#1a1430',
       '--panel': '#211a3d',

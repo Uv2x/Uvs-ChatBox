@@ -34,7 +34,8 @@ anything you type — kept fresh while you play.
   Anthropic API key (stored only on your PC).
 - SteamVR overlay (dashboard or wrist), in-headset notifications, and
   auto-start when VRChat launches.
-- Discord Rich Presence, 13 themes plus a theme editor and custom backgrounds.
+- Discord Rich Presence, 15 themes (including Noir and its light twin Ivory) plus a theme editor
+  and custom backgrounds.
 
 **Your VRChat sessions** (read from VRChat's log on this PC — no login)
 - 👋 **Friend Alerts**: a headset toast (or Windows notification) when someone

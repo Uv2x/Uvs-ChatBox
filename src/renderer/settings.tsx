@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AppSettings, UiModes, UpdateStatus } from '../shared/types';
 import { orderedFeatures } from './featureList';
+import { FeatureIcon } from './icons';
 
 /** Settings is split into these groups, one shown at a time. */
 const SETTINGS_GROUPS = [
@@ -44,7 +45,9 @@ function FeatureOrderEditor(props: { settings: AppSettings; onPersist: (s: AppSe
     <div className="feat-order">
       {list.map((m, i) => (
         <div className="feat-order-row" key={m.id}>
-          <span className="feat-order-icon">{m.icon}</span>
+          <span className="feat-order-icon">
+            <FeatureIcon id={m.id} fallback={m.icon} />
+          </span>
           <span className="feat-order-label">{m.label}</span>
           <button
             className="btn ghost tiny"

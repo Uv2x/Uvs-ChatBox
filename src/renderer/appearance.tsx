@@ -2,22 +2,31 @@ import { useEffect } from 'react';
 import { THEMES, themeById } from './themes';
 import type { AppSettings, UiModes } from '../shared/types';
 
+/** CSS variables the last theme (+ custom colours) set on :root. */
+const appliedVars = new Set<string>();
+
 /** Applies the selected theme's CSS variables + custom background to :root. */
 export function useAppearance(appearance: AppSettings['appearance']) {
   useEffect(() => {
     const theme = themeById(appearance.theme);
     const root = document.documentElement;
-    for (const [k, v] of Object.entries(theme.vars)) {
-      root.style.setProperty(k, v);
-    }
     // Custom-theme overlay: if the user has tweaked any colors via the
     // Theme tab's editor, apply them ON TOP of the base theme. Lets them
     // tint an existing preset without recreating every variable from
     // scratch.
-    if (appearance.customColors) {
-      for (const [k, v] of Object.entries(appearance.customColors)) {
-        if (v) root.style.setProperty(k, v);
-      }
+    const vars: Record<string, string> = { ...theme.vars };
+    for (const [k, v] of Object.entries(appearance.customColors ?? {})) {
+      if (v) vars[k] = v;
+    }
+    // Drop variables only the previous theme set (e.g. Noir's --font-display),
+    // so they fall back to the stylesheet defaults instead of leaking across.
+    for (const k of appliedVars) {
+      if (!(k in vars)) root.style.removeProperty(k);
+    }
+    appliedVars.clear();
+    for (const [k, v] of Object.entries(vars)) {
+      root.style.setProperty(k, v);
+      appliedVars.add(k);
     }
 
     // Custom user CSS — injected (or refreshed) via a stable <style id="uvs-user-css">

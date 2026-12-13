@@ -1,17 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppSettings, AfkState } from '../shared/types';
+import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 
 /** Smart AFK feature panel. Wires the AFK module's threshold/label config
  *  AND surfaces the auto-responder toggle (which used to be buried under
  *  Settings) so users can enable "send my AFK message after N minutes of
  *  inactivity" right where they expect it. Also shows a live idle counter
  *  so users can confirm detection is actually working before relying on it. */
-export function AfkPanel(props: {
-  settings: AppSettings;
-  onPersist: (s: AppSettings) => void;
-  renderModuleHeader: (id: string) => JSX.Element | null;
-}) {
-  const { settings, onPersist, renderModuleHeader } = props;
+export function AfkPanel(props: { settings: AppSettings; onPersist: (s: AppSettings) => void }) {
+  const { settings, onPersist } = props;
   const [live, setLive] = useState<AfkState | null>(null);
   // Track when the panel was mounted so we can show "polling for X seconds"
   // — useful sanity feedback if the AFK probe fails silently.
@@ -59,113 +56,103 @@ export function AfkPanel(props: {
 
   return (
     <div className="feat">
-      <h3>💤 Smart AFK Detector</h3>
-      {renderModuleHeader('afk')}
+      <FeatureHead
+        id="afk"
+        title="Smart AFK"
+        desc="Marks you AFK in the chatbox when the keyboard, mouse and headset have been idle for a while."
+      />
 
-      <div className="row">
-        <label className="interval">
-          Idle threshold
-          <input
-            type="number"
-            min={10}
-            value={settings.afk.thresholdSec}
-            onChange={(e) =>
-              onPersist({
-                ...settings,
-                afk: { ...settings.afk, thresholdSec: Number(e.target.value) },
-              })
-            }
-          />
-          s
-        </label>
-        <input
-          className="mini-input"
-          value={settings.afk.label}
-          onChange={(e) =>
-            onPersist({ ...settings, afk: { ...settings.afk, label: e.target.value } })
-          }
-        />
-      </div>
+      <FeatGrid>
+        <FeatSection title="Detection">
+          <div className="fld-row">
+            <Field label="Idle after (sec)" className="narrow">
+              <input
+                type="number"
+                min={10}
+                value={settings.afk.thresholdSec}
+                onChange={(e) =>
+                  onPersist({
+                    ...settings,
+                    afk: { ...settings.afk, thresholdSec: Number(e.target.value) },
+                  })
+                }
+              />
+            </Field>
+            <Field label="AFK label" className="grow">
+              <input
+                value={settings.afk.label}
+                onChange={(e) =>
+                  onPersist({ ...settings, afk: { ...settings.afk, label: e.target.value } })
+                }
+              />
+            </Field>
+          </div>
+          {/* Live state — confirms detection is actually working. */}
+          <div className={`afk-live ${isAfk ? 'on' : ''}`}>
+            <div className="afk-live-head">
+              <span className="afk-live-label">{isAfk ? '😴 AFK' : '🟢 Active'}</span>
+              <span className="afk-live-num">
+                away: <b>{fmt(idleSec)}</b> / {fmt(thresholdSec)}
+              </span>
+            </div>
+            <div className="afk-bar">
+              <div className="afk-bar-fill" style={{ width: `${pct}%` }} />
+            </div>
+            {/* HMD row — separate so users can see the override that's about
+                to take effect (or be told SteamVR isn't reachable). */}
+            <div className="afk-hmd">
+              <span className="small muted">VR headset</span>
+              <span className={`hmd-pill ${hmd?.onHead ? 'on' : hmd?.available ? 'off' : 'na'}`}>
+                {hmdLabel}
+              </span>
+            </div>
+            {hmd?.available && (
+              <p className="small muted mt">
+                {hmd.onHead
+                  ? 'Headset on — you count as here, even if the keyboard and mouse are idle.'
+                  : `Headset off — AFK after ${fmt(thresholdSec)} without it or the keyboard/mouse.`}
+              </p>
+            )}
+            {live === null && (
+              <span className="small muted">
+                Checking…
+                {Date.now() - mountedAt.current > 6000 &&
+                  ' (slower than expected; check terminal log)'}
+              </span>
+            )}
+          </div>
+        </FeatSection>
 
-      {/* Live state — confirms detection is actually working. */}
-      <div className={`afk-live ${isAfk ? 'on' : ''}`}>
-        <div className="afk-live-head">
-          <span className="afk-live-label">{isAfk ? '😴 AFK' : '🟢 Active'}</span>
-          <span className="afk-live-num">
-            away: <b>{fmt(idleSec)}</b> / {fmt(thresholdSec)}
-          </span>
-        </div>
-        <div className="afk-bar">
-          <div className="afk-bar-fill" style={{ width: `${pct}%` }} />
-        </div>
-        {/* HMD row — separate so users can see the override that's about
-            to take effect (or be told SteamVR isn't reachable). */}
-        <div className="afk-hmd">
-          <span className="small muted">VR headset</span>
-          <span className={`hmd-pill ${hmd?.onHead ? 'on' : hmd?.available ? 'off' : 'na'}`}>
-            {hmdLabel}
-          </span>
-        </div>
-        {hmd?.available && (
-          <p className="small muted mt">
-            {hmd.onHead
-              ? 'Headset on — you count as here, even if the keyboard and mouse are idle.'
-              : `Headset off — AFK after ${fmt(thresholdSec)} without it or the keyboard/mouse.`}
+        <FeatSection title="Auto-respond when AFK">
+          <p className="small muted">
+            Sends a message once when you go AFK, and clears it when you come back.
           </p>
-        )}
-        {live === null && (
-          <span className="small muted">
-            Checking…
-            {Date.now() - mountedAt.current > 6000 && ' (slower than expected; check terminal log)'}
-          </span>
-        )}
-      </div>
-
-      {/* Auto-responder — promoted from Settings so people can find it. */}
-      <h4 className="mini-h mt">Auto-respond when AFK</h4>
-      <p className="small muted">
-        When you cross the idle threshold above, send a message to the chatbox automatically.
-        Edge-triggered: fires once on entering AFK, clears when you come back.
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfgAuto.enabled}
-          onChange={(e) =>
-            onPersist({
-              ...settings,
-              autoResponder: { ...cfgAuto, enabled: e.target.checked },
-            })
-          }
-        />
-        Enable auto-response
-      </label>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfgAuto.onMute}
-          onChange={(e) =>
-            onPersist({
-              ...settings,
-              autoResponder: { ...cfgAuto, onMute: e.target.checked },
-            })
-          }
-        />
-        Also trigger when muted in VRChat
-      </label>
-      <div className="row mt">
-        <input
-          className="mini-input"
-          placeholder="AFK message to send"
-          value={cfgAuto.message}
-          onChange={(e) =>
-            onPersist({
-              ...settings,
-              autoResponder: { ...cfgAuto, message: e.target.value },
-            })
-          }
-        />
-      </div>
+          <Check
+            checked={cfgAuto.enabled}
+            onChange={(enabled) =>
+              onPersist({ ...settings, autoResponder: { ...cfgAuto, enabled } })
+            }
+            label="Enable auto-response"
+          />
+          <Check
+            checked={cfgAuto.onMute}
+            onChange={(onMute) => onPersist({ ...settings, autoResponder: { ...cfgAuto, onMute } })}
+            label="Also trigger when muted in VRChat"
+          />
+          <Field label="Message">
+            <input
+              placeholder="AFK message to send"
+              value={cfgAuto.message}
+              onChange={(e) =>
+                onPersist({
+                  ...settings,
+                  autoResponder: { ...cfgAuto, message: e.target.value },
+                })
+              }
+            />
+          </Field>
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }

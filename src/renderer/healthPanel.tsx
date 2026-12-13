@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { HealthCheck, HealthStatus } from '../shared/types';
+import { FeatureHead } from './featureLayout';
+import { NavIcon } from './icons';
 
 /** System Check — one screen answering "why isn't X working?". Runs every
  *  check in the main process (src/main/health.ts) and shows problems first,
@@ -68,13 +70,19 @@ export function HealthPanel(props: { flash: (m: string) => void }) {
 
   return (
     <div className="feat">
-      <h3>🩺 System Check</h3>
-      <p className="small muted">
-        Checks every outside service the app relies on — VRChat&apos;s OSC connection, the lyrics
-        source, Discord, SteamVR, your Quest, updates — and tells you exactly what to do when
-        something&apos;s off. Grey rows are features you have turned off.
-      </p>
-      <div className="row mt" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <FeatureHead
+        id="health"
+        icon={<NavIcon id="health" size={18} />}
+        title="System Check"
+        desc={
+          <>
+            Checks every outside service the app relies on — VRChat&apos;s OSC connection, the
+            lyrics source, Discord, SteamVR, your Quest, updates — and tells you what to do when
+            something&apos;s off. Grey rows are features you have turned off.
+          </>
+        }
+      />
+      <div className="row" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <b className={`health-summary ${errors ? 'error' : warns ? 'warn' : rows ? 'ok' : ''}`}>
           {summary}
         </b>

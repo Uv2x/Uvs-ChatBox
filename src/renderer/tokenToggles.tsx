@@ -3,6 +3,8 @@
 // The raw text input is kept alongside (for emoji / prefixes / separators);
 // these chips only add or remove the {token} part.
 
+import { Check, Plus } from 'lucide-react';
+
 /** Extract unique token names from a hint like "{title} {artist}" → [title, artist]. */
 export function tokensFromHint(hint: string): string[] {
   return Array.from(new Set(Array.from(hint.matchAll(/\{(\w+)\}/g), (m) => m[1]!)));
@@ -43,7 +45,11 @@ export function TokenToggles(props: {
             onClick={() => toggle(tok)}
             title={on ? `Remove {${tok}}` : `Add {${tok}}`}
           >
-            {on ? '✓ ' : '+ '}
+            {on ? (
+              <Check size={12} strokeWidth={2} aria-hidden />
+            ) : (
+              <Plus size={11} strokeWidth={1.75} aria-hidden />
+            )}
             {tok}
           </button>
         );

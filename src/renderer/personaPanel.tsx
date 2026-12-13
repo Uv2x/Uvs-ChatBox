@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AppSettings } from '../shared/types';
 import { PERSONAS, getPersona, type PersonaPreset } from '../shared/personas';
+import { FeatGrid, FeatSection, FeatureHead } from './featureLayout';
 
 // Rough gender hint from a voice's name — used as a tiebreaker so different
 // personas don't all collapse to the same system default. Heuristic only;
@@ -115,7 +116,7 @@ export function PersonaPanel(props: {
 
   const setActive = (id: string) => onPersist({ ...settings, activePersonaId: id });
 
-  /** Add the persona's phrase pack to Saved Messages (Control tab) — the
+  /** Add the persona's phrase pack to Saved Messages (Status tab) — the
    *  Quick Phrases library was removed, so the pack lands somewhere the user
    *  can actually see and click it. De-dupes by text. */
   const applyPhrasePack = (p: PersonaPreset) => {
@@ -135,7 +136,7 @@ export function PersonaPanel(props: {
       ...settings,
       savedMessages: [...additions, ...existing].slice(0, 50),
     });
-    flash(`Added ${additions.length} ${p.name} phrases to Saved Messages (Control tab)`);
+    flash(`Added ${additions.length} ${p.name} phrases to Saved Messages (Status tab)`);
     setBusyAction(null);
   };
 
@@ -158,74 +159,86 @@ export function PersonaPanel(props: {
 
   return (
     <div className="feat">
-      <h3>🎭 AI Personality Mode</h3>
-      <p className="small muted">
-        Pick a persona — each one ships a custom voice (TTS), a pack of ready-made lines, an
-        auto-responder message, and per-status text overrides (e.g. "afk" becomes "afk-desu~" under
-        Anime). Everything is opt-in per persona via the buttons below. "Add phrases" drops the
-        pack into <b>Saved Messages</b> on the Control tab, where you can click to send them.
-      </p>
+      <FeatureHead
+        id="persona"
+        title="AI Personality"
+        desc={
+          <>
+            Each persona brings a voice (TTS), a pack of ready-made lines, an auto-responder message
+            and its own wording for statuses (e.g. &quot;afk&quot; becomes &quot;afk-desu~&quot;
+            under Anime). Nothing changes until you use the buttons below.
+          </>
+        }
+      />
 
-      <div className="persona-grid">
-        {PERSONAS.map((p) => (
-          <button
-            key={p.id}
-            className={`persona-card ${activeId === p.id ? 'on' : ''}`}
-            onClick={() => setActive(p.id)}
-          >
-            <span className="persona-icon">{p.icon}</span>
-            <span className="persona-name">{p.name}</span>
-            <span className="persona-desc">{p.description}</span>
-          </button>
-        ))}
-      </div>
-
-      {active && (
-        <div className="persona-actions">
-          <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <button
-              className="btn ghost tiny"
-              onClick={() => testVoice(active)}
-              disabled={busyAction !== null}
-            >
-              🔊 Test voice
-            </button>
-            <button
-              className="btn ghost tiny"
-              onClick={() => applyPhrasePack(active)}
-              disabled={busyAction !== null}
-              title="Adds these to Saved Messages on the Control tab"
-            >
-              ➕ Add {active.name} phrases → Saved ({active.phrasePack.length})
-            </button>
-            <button
-              className="btn ghost tiny"
-              onClick={() => applyAutoResponder(active)}
-              disabled={busyAction !== null}
-            >
-              🗒️ Set auto-responder message
-            </button>
-          </div>
-
-          <h4 className="mini-h mt">Phrase pack preview</h4>
-          <div className="phrase-preview">
-            {active.phrasePack.map((ph, i) => (
-              <span key={i} className="phrase-chip" title={ph.text}>
-                <b>{ph.label}</b> · {ph.text}
-              </span>
+      <FeatGrid>
+        <FeatSection title="Choose a persona" wide>
+          <div className="persona-grid">
+            {PERSONAS.map((p) => (
+              <button
+                key={p.id}
+                className={`persona-card ${activeId === p.id ? 'on' : ''}`}
+                onClick={() => setActive(p.id)}
+              >
+                <span className="persona-icon">{p.icon}</span>
+                <span className="persona-name">{p.name}</span>
+                <span className="persona-desc">{p.description}</span>
+              </button>
             ))}
           </div>
+        </FeatSection>
 
-          <h4 className="mini-h mt">Status text under this persona</h4>
-          <div className="phrase-preview">
-            {Object.entries(active.statusVariants).map(([statusId, variant]) => (
-              <span key={statusId} className="phrase-chip">
-                <b>{statusId}</b> · {variant}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+        {active && (
+          <>
+            <FeatSection title={`Use ${active.name}`} wide>
+              <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <button
+                  className="btn ghost tiny"
+                  onClick={() => testVoice(active)}
+                  disabled={busyAction !== null}
+                >
+                  Test voice
+                </button>
+                <button
+                  className="btn ghost tiny"
+                  onClick={() => applyPhrasePack(active)}
+                  disabled={busyAction !== null}
+                  title="Adds these to Saved Messages on the Status tab"
+                >
+                  Add {active.phrasePack.length} phrases to Saved Messages
+                </button>
+                <button
+                  className="btn ghost tiny"
+                  onClick={() => applyAutoResponder(active)}
+                  disabled={busyAction !== null}
+                >
+                  Use its auto-responder message
+                </button>
+              </div>
+            </FeatSection>
+
+            <FeatSection title="Phrase pack">
+              <div className="phrase-preview">
+                {active.phrasePack.map((ph, i) => (
+                  <span key={i} className="phrase-chip" title={ph.text}>
+                    <b>{ph.label}</b> · {ph.text}
+                  </span>
+                ))}
+              </div>
+            </FeatSection>
+
+            <FeatSection title="Status wording">
+              <div className="phrase-preview">
+                {Object.entries(active.statusVariants).map(([statusId, variant]) => (
+                  <span key={statusId} className="phrase-chip">
+                    <b>{statusId}</b> · {variant}
+                  </span>
+                ))}
+              </div>
+            </FeatSection>
+          </>
+        )}
+      </FeatGrid>
     </div>
   );
 }

@@ -1,18 +1,30 @@
+import { HeadphoneOff, Mic, MicOff } from 'lucide-react';
 import type { OscTelemetry, AudioStatus, AfkState, InstanceEvent } from '../shared/types';
 
-/** Lobby Avatar HUD — the "ACTIVE OSC / Broadcasting via IP…" banner. */
+const TARGET_LABEL: Record<string, string> = {
+  desktop: 'Desktop',
+  vr: 'VR',
+  both: 'Desktop + VR',
+};
+
+/** Connection hero on the Control tab: Live / Standby, address, target. */
 export function LobbyHud(props: { live: boolean; ip: string; port: number; target: string }) {
   const { live, ip, port, target } = props;
   return (
     <div className={`hud ${live ? 'live' : ''}`}>
-      <div className="hud-scan" />
-      <div className="hud-row">
-        <span className={`hud-led ${live ? 'on' : ''}`} />
-        <span className="hud-state">{live ? 'ACTIVE OSC' : 'STANDBY'}</span>
-        <span className="hud-target">{target.toUpperCase()}</span>
+      <div className="hud-main">
+        <p className="hud-eyebrow">Connection</p>
+        <div className="hud-row">
+          <span className={`hud-led ${live ? 'on' : ''}`} />
+          <span className="hud-state">{live ? 'Live' : 'Standby'}</span>
+        </div>
+        <div className="hud-line">
+          Broadcasting to <b className="mono">{ip}</b> on port <b className="mono">{port}</b>
+        </div>
       </div>
-      <div className="hud-line">
-        Broadcasting via IP : <b>{ip}</b> on target port <b>{port}</b>
+      <div className="hud-fact">
+        <p className="hud-eyebrow">Target</p>
+        <span className="hud-target">{TARGET_LABEL[target] ?? target}</span>
       </div>
     </div>
   );
@@ -83,13 +95,13 @@ export function AudioIndicator(props: { a: AudioStatus | null }) {
         : state === 'open'
           ? 'MIC OPEN'
           : 'MIC —';
-  const icon = state === 'deaf' ? '🙉' : state === 'muted' ? '🔇' : '🎙';
+  const Icon = state === 'deaf' ? HeadphoneOff : state === 'muted' ? MicOff : Mic;
   return (
     <div
       className={`audio-pill ${state}`}
       title={state === 'unknown' ? 'Waiting for VRChat to report your mic (OSC)' : undefined}
     >
-      <span>{icon}</span>
+      <Icon size={13} strokeWidth={1.5} aria-hidden />
       <span>{label}</span>
     </div>
   );
@@ -101,7 +113,8 @@ export function StatusStrip(props: { afk: AfkState | null; instance: InstanceEve
   return (
     <div className="status-strip">
       <span className={`chip ${afk?.afk ? 'warn' : ''}`}>
-        {afk?.afk ? `💤 AFK ${Math.floor((afk.idleSec || 0) / 60)}m` : '🟢 Active'}
+        <span className="chip-dot" />
+        {afk?.afk ? `AFK ${Math.floor((afk.idleSec || 0) / 60)}m` : 'Active'}
       </span>
       {instance && (
         <span className="chip info">

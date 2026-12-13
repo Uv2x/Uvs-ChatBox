@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Pause, Play } from 'lucide-react';
 import type { AppSettings, AppState, HistoryEntry, ConnStatus } from '../shared/types';
 import { ScheduledSendsPanel } from './scheduled';
 
@@ -135,7 +136,8 @@ export function ControlPanel(props: {
             : 'Stop every subsystem from sending to the chatbox. Tray menu has the same toggle.'
         }
       >
-        {paused ? '▶ Resume sending — everything is paused' : '⏸ Pause all sending'}
+        {paused ? <Play size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
+        {paused ? 'Resume sending — everything is paused' : 'Pause all sending'}
       </button>
 
       {/* ✨ AI generator — one-click "suggest me a chatbox line". When AI

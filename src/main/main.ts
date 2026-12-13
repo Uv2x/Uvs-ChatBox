@@ -301,7 +301,7 @@ function createWindow(): void {
     height: s.ui.compact ? 640 : 780,
     minWidth: 380,
     minHeight: 520,
-    backgroundColor: s.ui.oled ? '#000000' : '#0d0b14',
+    backgroundColor: s.ui.oled ? '#000000' : '#0e0d0b',
     title: "Uv's Chat Box",
     frame: true,
     transparent: false, // toggled via acrylic requires relaunch; see applyWindowModes

@@ -2,6 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './styles.css';
+// The Noir design pass — must load after styles.css so it wins.
+import './luxe.css';
 
 /**
  * Error boundary so a renderer crash inside any tab doesn't unmount the

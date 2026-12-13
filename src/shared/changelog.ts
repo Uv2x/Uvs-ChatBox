@@ -13,6 +13,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.5',
+    date: '2026-12-13',
+    changes: [
+      '✨ A new look: the Noir theme — warm black, champagne gold, elegant serif headings and thin line icons. Pick it in Theme (there is a light Ivory version too).',
+      '🎨 Every theme gets calmer cards, buttons, switches and a clearer Control screen.',
+      '🧭 Feature pages are redesigned: the on/off switch, chatbox order and template sit at the top, with settings grouped side by side below. The Status tab is reorganized the same way.',
+    ],
+  },
+  {
     version: '1.1.4',
     date: '2026-12-13',
     changes: [

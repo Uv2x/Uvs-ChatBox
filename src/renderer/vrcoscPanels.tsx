@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppSettings } from '../shared/types';
 import { WhisperCapture } from './whisperCapture';
-import { TokenToggles } from './tokenToggles';
+import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 
 type Persist = (next: AppSettings) => void;
 
@@ -49,12 +49,6 @@ export function WeatherPanel(props: {
       weather: { ...cfg, enabled: on },
       modules: settings.modules.map((m) => (m.id === 'weather' ? { ...m, enabled: on } : m)),
     });
-  const setTemplate = (template: string) =>
-    onPersist({
-      ...settings,
-      modules: settings.modules.map((m) => (m.id === 'weather' ? { ...m, template } : m)),
-    });
-
   const previewNow = async () => {
     setBusy(true);
     try {
@@ -68,79 +62,71 @@ export function WeatherPanel(props: {
 
   return (
     <div className="feat">
-      <h3>🌤️ Weather</h3>
-      <p className="small muted">
-        Drives the Weather chatbox module. Uses Open-Meteo — no API key required. Cached for 30
-        minutes per query.
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={showInChatbox}
-          onChange={(e) => setShow(e.target.checked)}
-        />
-        Show weather in chatbox
-      </label>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={!!cfg.auto}
-          onChange={(e) => save({ auto: e.target.checked })}
-        />
-        📍 Auto-detect my location (from IP — no typing needed)
-      </label>
-      <div className="row mt">
-        <label className="grow">
-          City / Postcode / Zip
-          <input
-            type="text"
-            placeholder={cfg.auto ? 'Auto-detecting from your IP…' : 'e.g. Tokyo, 90210, London'}
-            value={query}
-            disabled={!!cfg.auto}
-            onChange={(e) => setQuery(e.target.value)}
-            onBlur={() => save({ query: query.trim() })}
-          />
-        </label>
-        <label>
-          Unit
-          <select value={cfg.unit} onChange={(e) => save({ unit: e.target.value as 'C' | 'F' })}>
-            <option value="C">°C</option>
-            <option value="F">°F</option>
-          </select>
-        </label>
-      </div>
-      <div className="row mt">
-        <button
-          className="btn ghost"
-          disabled={busy || !cfg.enabled || (!cfg.auto && !query.trim())}
-          onClick={previewNow}
-        >
-          {busy ? 'Fetching…' : cfg.auto ? '📍 Detect + preview' : 'Preview now'}
-        </button>
-        {preview && preview.available && (
-          <span className="small">
-            {preview.city}: {cfg.unit === 'F' ? preview.tempF : preview.tempC}° {preview.desc} ·
-            wind {preview.windKph} km/h
-          </span>
-        )}
-      </div>
-      <label className="grow mt">
-        Chatbox line format
-        <input
-          type="text"
-          value={weatherModule?.template ?? '🌤️ {city} {temp}° {desc}'}
-          onChange={(e) => setTemplate(e.target.value)}
-        />
-      </label>
-      <TokenToggles
-        template={weatherModule?.template ?? '🌤️ {city} {temp}° {desc}'}
-        tokens={['city', 'temp', 'tempC', 'tempF', 'desc', 'code', 'windKph']}
-        onChange={setTemplate}
+      <FeatureHead
+        id="weather"
+        title="Weather"
+        desc="Shows your local weather in the chatbox. Uses Open-Meteo — no API key — cached for 30 minutes."
+        toggle={{ on: showInChatbox, onChange: setShow, title: 'Show weather in chatbox' }}
       />
-      <p className="small muted mt">
-        💡 Toggle tokens above; type emoji / text directly in the box. The weather line only appears
-        while <b>Live Updates</b> are running.
-      </p>
+
+      <FeatGrid>
+        <FeatSection title="Location">
+          <Check
+            checked={!!cfg.auto}
+            onChange={(auto) => save({ auto })}
+            label="Auto-detect my location"
+            hint="From your IP address — no typing needed."
+          />
+          <div className="fld-row">
+            <Field label="City / postcode / zip" className="grow">
+              <input
+                type="text"
+                placeholder={
+                  cfg.auto ? 'Auto-detecting from your IP…' : 'e.g. Tokyo, 90210, London'
+                }
+                value={query}
+                disabled={!!cfg.auto}
+                onChange={(e) => setQuery(e.target.value)}
+                onBlur={() => save({ query: query.trim() })}
+              />
+            </Field>
+            <Field label="Unit" className="narrow">
+              <select
+                value={cfg.unit}
+                onChange={(e) => save({ unit: e.target.value as 'C' | 'F' })}
+              >
+                <option value="C">°C</option>
+                <option value="F">°F</option>
+              </select>
+            </Field>
+          </div>
+        </FeatSection>
+
+        <FeatSection title="Preview">
+          <p className="small muted">
+            Fetch the weather now to check the location. The weather line only appears while{' '}
+            <b>Live Updates</b> are running.
+          </p>
+          <div className="row">
+            <button
+              className="btn ghost"
+              disabled={busy || !cfg.enabled || (!cfg.auto && !query.trim())}
+              onClick={previewNow}
+            >
+              {busy ? 'Fetching…' : cfg.auto ? 'Detect + preview' : 'Preview now'}
+            </button>
+          </div>
+          {preview && preview.available && (
+            <div className="fs-preview">
+              <span className="fs-preview-k">Now</span>
+              <span>
+                {preview.city}: {cfg.unit === 'F' ? preview.tempF : preview.tempC}° {preview.desc} ·
+                wind {preview.windKph} km/h
+              </span>
+            </div>
+          )}
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }
@@ -170,60 +156,66 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
 
   return (
     <div className="feat">
-      <h3>🗣️ Voice Commands</h3>
-      <p className="small muted">
-        When speech-to-text is running, phrases prefixed with the wake word are matched against the
-        table below; the first match's actions fire.
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfg.enabled}
-          onChange={(e) => save({ enabled: e.target.checked })}
-        />
-        Enable voice commands
-      </label>
-      <label className="row mt">
-        Wake word
-        <input
-          type="text"
-          value={cfg.wakeWord}
-          onChange={(e) => save({ wakeWord: e.target.value })}
-          placeholder="uvy"
-        />
-      </label>
-      <h4 className="mt">Command table</h4>
-      <div className="vc-list">
-        {cfg.commands.map((c) => (
-          <div className="vc-row row" key={c.id}>
+      <FeatureHead
+        id="voice"
+        title="Voice Commands"
+        desc="While speech-to-text is running, phrases that start with the wake word are matched against your commands; the first match runs."
+        toggle={{
+          on: cfg.enabled,
+          onChange: (enabled) => save({ enabled }),
+          title: 'Enable voice commands',
+        }}
+      />
+
+      <FeatGrid>
+        <FeatSection title="Wake word">
+          <Field label="Say this before a command">
             <input
-              className="grow"
               type="text"
-              placeholder='Match (substring after wake word), e.g. "set status afk"'
-              value={c.match}
-              onChange={(e) => updateCmd(c.id, { match: e.target.value })}
+              value={cfg.wakeWord}
+              onChange={(e) => save({ wakeWord: e.target.value })}
+              placeholder="uvy"
             />
-            <span className="small muted">
-              {(c.actions as { kind: string }[]).map((a) => a.kind).join(', ') || '(no actions)'}
-            </span>
-            <button className="btn ghost tiny" onClick={() => removeCmd(c.id)}>
-              ✕
+          </Field>
+          <p className="small muted">
+            Complex action sequences can be edited in <code>settings.json</code> (sendText,
+            setStatus, clearChatbox, …).
+          </p>
+        </FeatSection>
+
+        <FeatSection title="Commands">
+          <div className="vc-list">
+            {cfg.commands.map((c) => (
+              <div className="vc-row row" key={c.id}>
+                <input
+                  className="grow"
+                  type="text"
+                  placeholder='Match after the wake word, e.g. "set status afk"'
+                  value={c.match}
+                  onChange={(e) => updateCmd(c.id, { match: e.target.value })}
+                />
+                <span className="small muted">
+                  {(c.actions as { kind: string }[]).map((a) => a.kind).join(', ') ||
+                    '(no actions)'}
+                </span>
+                <button
+                  className="btn ghost tiny"
+                  onClick={() => removeCmd(c.id)}
+                  aria-label="Remove command"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            {cfg.commands.length === 0 && <p className="fs-empty">No commands yet.</p>}
+          </div>
+          <div className="row">
+            <button className="btn ghost" onClick={addCmd}>
+              + Add command
             </button>
           </div>
-        ))}
-        {cfg.commands.length === 0 && (
-          <em className="muted small">No commands yet. Add one below.</em>
-        )}
-      </div>
-      <div className="row mt">
-        <button className="btn ghost" onClick={addCmd}>
-          + Add command
-        </button>
-      </div>
-      <p className="small muted mt">
-        💡 Edit complex action sequences in <code>settings.json</code> (the actions field accepts
-        sendText, setStatus, clearChatbox, etc.).
-      </p>
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }
@@ -327,8 +319,7 @@ export function WhisperPanel(props: {
       : 0;
 
   return (
-    <div className="mt">
-      <h4>Recognition engine</h4>
+    <FeatSection title="Recognition engine">
       <p className="small muted">
         <b>Windows</b> works out of the box. <b>Whisper</b> runs offline and is usually more
         accurate, but needs the whisper.cpp program and a model file (download below).
@@ -433,7 +424,7 @@ export function WhisperPanel(props: {
           )}
         </>
       )}
-    </div>
+    </FeatSection>
   );
 }
 
@@ -467,84 +458,96 @@ export function ClipsPanel(props: { settings: AppSettings; onPersist: Persist })
 
   return (
     <div className="feat">
-      <h3>🎬 ChatBox Clips</h3>
-      <p className="small muted">
-        Each clip is a chatbox line with a priority and an optional condition. Every tick, the
-        highest-priority enabled clip whose condition evaluates true is sent to the chatbox.
-        Conditions reuse the existing template DSL (e.g. <code>{`musicPlaying`}</code>,{' '}
-        <code>{`afk`}</code>,<code>{`cpuLoad > 80`}</code>) and clip text can use any template token
-        (e.g. <code>{`{title}`}</code>, <code>{`{tempC}`}</code>).
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfg.enabled}
-          onChange={(e) => save({ enabled: e.target.checked })}
-        />
-        Enable clip-driven chatbox
-      </label>
-      <label className="row mt">
-        Tick interval (sec)
-        <input
-          type="number"
-          min={1}
-          max={60}
-          value={cfg.tickSec}
-          onChange={(e) => save({ tickSec: Math.max(1, Number(e.target.value) || 4) })}
-        />
-      </label>
-      <h4 className="mt">Clips</h4>
-      {cfg.clips.length === 0 && <em className="muted small">No clips yet.</em>}
-      <div className="clip-list">
-        {cfg.clips.map((c) => (
-          <div className="clip-row" key={c.id}>
-            <div className="row">
-              <input
-                className="grow"
-                placeholder="Label"
-                value={c.label}
-                onChange={(e) => update(c.id, { label: e.target.value })}
-              />
-              <label className="row tiny">
-                Priority
-                <input
-                  type="number"
-                  value={c.priority}
-                  onChange={(e) => update(c.id, { priority: Number(e.target.value) || 0 })}
-                />
-              </label>
-              <label className="chk small">
-                <input
-                  type="checkbox"
-                  checked={c.enabled}
-                  onChange={(e) => update(c.id, { enabled: e.target.checked })}
-                />
-                On
-              </label>
-              <button className="btn ghost tiny" onClick={() => remove(c.id)}>
-                ✕
-              </button>
-            </div>
+      <FeatureHead
+        id="clips"
+        title="ChatBox Clips"
+        desc="Each clip is a chatbox line with a priority and an optional condition. Every tick, the highest-priority clip whose condition is true is sent."
+        toggle={{
+          on: cfg.enabled,
+          onChange: (enabled) => save({ enabled }),
+          title: 'Enable clip-driven chatbox',
+        }}
+      />
+
+      <FeatGrid>
+        <FeatSection title="Timing">
+          <Field label="Tick interval (seconds)" className="narrow">
             <input
-              className="mt grow"
-              placeholder='Text (template tokens allowed, e.g. "🎵 {title} — {artist}")'
-              value={c.text}
-              onChange={(e) => update(c.id, { text: e.target.value })}
+              type="number"
+              min={1}
+              max={60}
+              value={cfg.tickSec}
+              onChange={(e) => save({ tickSec: Math.max(1, Number(e.target.value) || 4) })}
             />
-            <input
-              className="mt grow"
-              placeholder='Condition (optional, e.g. "musicPlaying" or "cpuLoad > 80")'
-              value={c.condition ?? ''}
-              onChange={(e) => update(c.id, { condition: e.target.value })}
-            />
+          </Field>
+        </FeatSection>
+
+        <FeatSection title="Conditions">
+          <p className="small muted">
+            Conditions use the template rules, e.g. <code>musicPlaying</code>, <code>afk</code> or{' '}
+            <code>{'cpuLoad > 80'}</code>. Clip text can use any token, e.g.{' '}
+            <code>{'{title}'}</code> or <code>{'{tempC}'}</code>.
+          </p>
+        </FeatSection>
+
+        <FeatSection title="Clips" wide>
+          {cfg.clips.length === 0 && <p className="fs-empty">No clips yet.</p>}
+          <div className="clip-list">
+            {cfg.clips.map((c) => (
+              <div className="clip-row" key={c.id}>
+                <div className="row">
+                  <input
+                    className="grow"
+                    placeholder="Label"
+                    value={c.label}
+                    onChange={(e) => update(c.id, { label: e.target.value })}
+                  />
+                  <label className="row tiny">
+                    Priority
+                    <input
+                      type="number"
+                      value={c.priority}
+                      onChange={(e) => update(c.id, { priority: Number(e.target.value) || 0 })}
+                    />
+                  </label>
+                  <label className="chk small">
+                    <input
+                      type="checkbox"
+                      checked={c.enabled}
+                      onChange={(e) => update(c.id, { enabled: e.target.checked })}
+                    />
+                    On
+                  </label>
+                  <button
+                    className="btn ghost tiny"
+                    onClick={() => remove(c.id)}
+                    aria-label="Remove clip"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <input
+                  className="mt grow"
+                  placeholder='Text (tokens allowed, e.g. "🎵 {title} — {artist}")'
+                  value={c.text}
+                  onChange={(e) => update(c.id, { text: e.target.value })}
+                />
+                <input
+                  className="mt grow"
+                  placeholder='Condition (optional, e.g. "musicPlaying" or "cpuLoad > 80")'
+                  value={c.condition ?? ''}
+                  onChange={(e) => update(c.id, { condition: e.target.value })}
+                />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <div className="row mt">
-        <button className="btn ghost" onClick={addClip}>
-          + Add clip
-        </button>
-      </div>
+          <div className="row">
+            <button className="btn ghost" onClick={addClip}>
+              + Add clip
+            </button>
+          </div>
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }

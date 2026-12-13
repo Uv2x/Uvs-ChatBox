@@ -6,7 +6,9 @@
 
 import { useEffect, useState } from 'react';
 import type { AppSettings, AppState } from '../shared/types';
+import { Repeat } from 'lucide-react';
 import { ScheduledStatusPanel } from './vrcoscPanels2';
+import { Check } from './featureLayout';
 
 export function StatusTab(props: {
   settings: AppSettings;
@@ -43,56 +45,65 @@ export function StatusTab(props: {
     }
     const r = await window.chatbox.setStatus(id);
     const ok = (r as { ok?: boolean })?.ok !== false;
-    flash(ok ? 'Status added to cycle' : `Couldn't pin: ${(r as { error?: string })?.error ?? 'blocked'}`);
+    flash(
+      ok
+        ? 'Status added to cycle'
+        : `Couldn't pin: ${(r as { error?: string })?.error ?? 'blocked'}`,
+    );
   };
 
   const manuals = (state?.pinnedItems ?? []).filter((p) => p.key.startsWith('manual:'));
   const manMax = settings.pinManualMax ?? 10;
 
-  return (
-    <div className="control">
-      {/* Status switcher — click to pin (joins the cycle), click again to
-          remove. Capped at pinStatusMax. */}
-      <h3 className="ctl-h">
-        Status
-        <span className="pin-counter" title="Pinned statuses / cap">
-          {pinnedStatusCount}/{statusMax}
-        </span>
-      </h3>
-      <div className="status-row">
-        {settings.statuses.map((s) => {
-          const on = pinnedKeys.has(`status:${s.id}`);
-          const capped = !on && pinnedStatusCount >= statusMax;
-          return (
-            <button
-              key={s.id}
-              className={`status-btn ${on ? 'on' : ''} ${capped ? 'disabled' : ''}`}
-              onClick={() => toggleStatus(s.id)}
-              title={
-                on
-                  ? 'Click to remove from cycle'
-                  : capped
-                    ? `Cap reached — max ${statusMax} pinned statuses`
-                    : 'Click to add to cycle'
-              }
-            >
-              <span>{s.icon}</span>
-              {s.label}
-              {on && (
-                <span className="pin-dot" aria-hidden>
-                  📌
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+  const rotate = settings.pinRotate !== false;
+  const inCycle = state?.pinnedItems ?? [];
 
-      {/* Active pins — one row per item in the live cycle. */}
-      {settings.pinSentMessages !== false && (state?.pinnedItems?.length ?? 0) > 0 && (
-        <div className="pin-list">
-          <div className="pin-list-head">
-            <span className="pin-tag">📌 In cycle ({state!.pinnedItems!.length})</span>
+  return (
+    <div className="status-page">
+      {/* Status presets — click to pin (joins the cycle), click again to
+          remove. Capped at pinStatusMax. */}
+      <section className="feat st-card">
+        <div className="st-head">
+          <h3 className="st-h">Status presets</h3>
+          <span className="pin-counter" title="Pinned statuses / cap">
+            {pinnedStatusCount} / {statusMax} pinned
+          </span>
+          <span className="grow" />
+          <span className="small muted">Click to pin. Pinned statuses join the live cycle.</span>
+        </div>
+        <div className="status-row">
+          {settings.statuses.map((s) => {
+            const on = pinnedKeys.has(`status:${s.id}`);
+            const capped = !on && pinnedStatusCount >= statusMax;
+            return (
+              <button
+                key={s.id}
+                className={`status-btn ${on ? 'on' : ''} ${capped ? 'disabled' : ''}`}
+                onClick={() => toggleStatus(s.id)}
+                aria-pressed={on}
+                title={
+                  on
+                    ? 'Click to remove from cycle'
+                    : capped
+                      ? `Cap reached — max ${statusMax} pinned statuses`
+                      : 'Click to add to cycle'
+                }
+              >
+                <span>{s.icon}</span>
+                {s.label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Everything currently in the live cycle, one row per item. */}
+      {settings.pinSentMessages !== false && inCycle.length > 0 && (
+        <section className="feat st-card">
+          <div className="st-head">
+            <h3 className="st-h">In the cycle</h3>
+            <span className="pin-counter">{inCycle.length}</span>
+            <span className="grow" />
             <button
               className="btn ghost tiny"
               onClick={async () => {
@@ -101,39 +112,42 @@ export function StatusTab(props: {
               }}
               title="Remove every pinned item from the cycle"
             >
-              ✕ Unpin all
+              Unpin all
             </button>
           </div>
-          {state!.pinnedItems!.map((p) => (
-            <div className="pin-row" key={p.key}>
-              <span className="pin-key small muted">{labelForKey(p.key, settings)}</span>
-              <span className="pin-text" title={p.text}>
-                {p.text.length > 60 ? p.text.slice(0, 60) + '…' : p.text}
-              </span>
-              <button
-                className="btn ghost tiny"
-                onClick={async () => {
-                  await window.chatbox.removePin(p.key);
-                  flash(`Removed: ${p.text.slice(0, 30)}`);
-                }}
-                title="Remove just this pin"
-              >
-                ✕
-              </button>
-            </div>
-          ))}
-        </div>
+          <div className="pin-list">
+            {inCycle.map((p) => (
+              <div className="pin-row" key={p.key}>
+                <span className="pin-key small muted">{labelForKey(p.key, settings)}</span>
+                <span className="pin-text" title={p.text}>
+                  {p.text.length > 60 ? p.text.slice(0, 60) + '…' : p.text}
+                </span>
+                <button
+                  className="btn ghost tiny"
+                  onClick={async () => {
+                    await window.chatbox.removePin(p.key);
+                    flash(`Removed: ${p.text.slice(0, 30)}`);
+                  }}
+                  title="Remove just this pin"
+                  aria-label="Remove this pin"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Pinned manual messages, with per-row unpin. */}
       {manuals.length > 0 && (
-        <>
-          <h3 className="ctl-h">
-            Pinned messages
+        <section className="feat st-card">
+          <div className="st-head">
+            <h3 className="st-h">Pinned messages</h3>
             <span className="pin-counter" title="Pinned manual messages / cap">
-              {manuals.length}/{manMax}
+              {manuals.length} / {manMax}
             </span>
-          </h3>
+          </div>
           <ul className="manual-pin-list">
             {manuals.map((p) => (
               <li key={p.key} className="manual-pin-row">
@@ -141,6 +155,7 @@ export function StatusTab(props: {
                 <button
                   className="btn ghost tiny"
                   title="Unpin"
+                  aria-label="Unpin"
                   onClick={async () => {
                     await window.chatbox.removePin(p.key);
                     flash('Unpinned');
@@ -151,15 +166,18 @@ export function StatusTab(props: {
               </li>
             ))}
           </ul>
-        </>
+        </section>
       )}
 
-      {/* Saved Messages — persisted composer text + persona phrase packs.
-          Click a message to send it; ✕ deletes it. Saved from the ★ Save
-          button on the Control composer / the AI Personality panel. */}
+      {/* Saved Messages — saved from the composer's Save button or the AI
+          Personality panel. Click to send; ✕ deletes. */}
       {(settings.savedMessages?.length ?? 0) > 0 && (
-        <>
-          <h3 className="ctl-h">Saved Messages</h3>
+        <section className="feat st-card">
+          <div className="st-head">
+            <h3 className="st-h">Saved messages</h3>
+            <span className="grow" />
+            <span className="small muted">Click one to send it.</span>
+          </div>
           <div className="saved-msgs">
             {settings.savedMessages!.map((m) => (
               <div className="saved-msg" key={m.id}>
@@ -176,6 +194,7 @@ export function StatusTab(props: {
                 <button
                   className="saved-msg-del btn ghost tiny"
                   title="Delete saved message"
+                  aria-label="Delete saved message"
                   onClick={() =>
                     onPersist({
                       ...settings,
@@ -188,106 +207,104 @@ export function StatusTab(props: {
               </div>
             ))}
           </div>
-        </>
+        </section>
       )}
 
-      {/* Cycle behaviour */}
-      <h3 className="ctl-h">Cycle</h3>
-      <label className="chk pin-toggle">
-        <input
-          type="checkbox"
-          checked={settings.pinSentMessages !== false}
-          onChange={(e) => onPersist({ ...settings, pinSentMessages: e.target.checked })}
-        />
-        <span>
-          📌 Keep sent messages in the live cycle
-          <span className="ka-hint"> (auto-include manual sends every tick)</span>
-        </span>
-      </label>
-      <label className="chk pin-toggle">
-        <input
-          type="checkbox"
-          checked={settings.pinRotate !== false}
-          onChange={(e) => onPersist({ ...settings, pinRotate: e.target.checked })}
-        />
-        <span>
-          🔄 Rotate pinned items (cycle one at a time, loop around)
-          <span className="ka-hint"> off = stack them all as separate lines</span>
-        </span>
-      </label>
-      {settings.pinRotate !== false && (
-        <div className="pin-cycle-row row">
-          <label className="chk small">
-            <input
-              type="checkbox"
-              checked={settings.pinShuffle ?? false}
-              onChange={(e) => onPersist({ ...settings, pinShuffle: e.target.checked })}
-            />
-            🔀 Shuffle pins (random order)
-          </label>
-          <label className="small">
-            Cycle every
-            <input
-              type="number"
-              min={2}
-              max={60}
-              className="mini-input"
-              value={settings.pinRotateSec ?? 5}
-              onChange={(e) =>
-                onPersist({
-                  ...settings,
-                  pinRotateSec: Math.max(2, Math.min(60, Number(e.target.value) || 5)),
-                })
-              }
-            />
-            s
-          </label>
-        </div>
-      )}
-
-      {/* Keep-alive — re-send the last message so VRChat's ~20s auto-clear
-          never blanks the chatbox. */}
-      <div className="keepalive-row">
-        <label className="chk">
-          <input
-            type="checkbox"
-            checked={settings.refreshLoop.enabled}
-            onChange={(e) =>
-              onPersist({
-                ...settings,
-                refreshLoop: { ...settings.refreshLoop, enabled: e.target.checked },
-              })
-            }
+      <div className="st-grid">
+        {/* Cycle behaviour */}
+        <section className="feat st-card">
+          <h3 className="st-h">
+            <Repeat size={16} strokeWidth={1.5} aria-hidden /> Cycle
+          </h3>
+          <Check
+            checked={settings.pinSentMessages !== false}
+            onChange={(pinSentMessages) => onPersist({ ...settings, pinSentMessages })}
+            label="Keep sent messages in the live cycle"
+            hint="Manual sends are auto-included every tick."
           />
-          <span className="ka-label">
-            📌 Keep alive
-            <span className="ka-hint">re-send last every</span>
-          </span>
-        </label>
-        <input
-          className="mini-input ka-secs"
-          type="number"
-          min={4}
-          max={60}
-          value={settings.refreshLoop.intervalSec}
-          onChange={(e) =>
-            onPersist({
-              ...settings,
-              refreshLoop: {
-                ...settings.refreshLoop,
-                intervalSec: Math.max(4, Number(e.target.value)),
-              },
-            })
-          }
-        />
-        <span className="ka-unit">sec</span>
-        <span className={`ka-pill ${settings.refreshLoop.enabled ? 'on' : 'off'}`}>
-          {settings.refreshLoop.enabled ? 'PINNED' : 'OFF'}
-        </span>
-      </div>
+          <Check
+            checked={rotate}
+            onChange={(pinRotate) => onPersist({ ...settings, pinRotate })}
+            label="Rotate pinned items"
+            hint="One at a time, looping. Off stacks them as separate lines."
+          />
+          {rotate && (
+            <div className="st-row st-split">
+              <Check
+                checked={settings.pinShuffle ?? false}
+                onChange={(pinShuffle) => onPersist({ ...settings, pinShuffle })}
+                label="Shuffle pins"
+              />
+              <span className="grow" />
+              <label className="inline-num">
+                Cycle every
+                <input
+                  type="number"
+                  min={2}
+                  max={60}
+                  value={settings.pinRotateSec ?? 5}
+                  onChange={(e) =>
+                    onPersist({
+                      ...settings,
+                      pinRotateSec: Math.max(2, Math.min(60, Number(e.target.value) || 5)),
+                    })
+                  }
+                />
+                s
+              </label>
+            </div>
+          )}
+        </section>
 
-      {/* Time-of-day scheduled statuses (moved here from Features). */}
-      <ScheduledStatusPanel settings={settings} onPersist={onPersist} />
+        <div className="st-col">
+          {/* Keep-alive — re-send the last message so VRChat's ~20 s
+              auto-clear never blanks the chatbox. */}
+          <section className="feat st-card">
+            <div className="st-row">
+              <div className="grow">
+                <h3 className="st-h">Keep alive</h3>
+                <p className="small muted">Re-send the last message so it never fades.</p>
+              </div>
+              <label className="inline-num">
+                <input
+                  type="number"
+                  min={4}
+                  max={60}
+                  aria-label="Re-send every (seconds)"
+                  value={settings.refreshLoop.intervalSec}
+                  onChange={(e) =>
+                    onPersist({
+                      ...settings,
+                      refreshLoop: {
+                        ...settings.refreshLoop,
+                        intervalSec: Math.max(4, Number(e.target.value)),
+                      },
+                    })
+                  }
+                />
+                sec
+              </label>
+              <label className="switch" title="Keep alive">
+                <input
+                  type="checkbox"
+                  aria-label="Keep alive"
+                  checked={settings.refreshLoop.enabled}
+                  onChange={(e) =>
+                    onPersist({
+                      ...settings,
+                      refreshLoop: { ...settings.refreshLoop, enabled: e.target.checked },
+                    })
+                  }
+                />
+                <span className="slider" />
+              </label>
+            </div>
+          </section>
+
+          {/* Time-of-day scheduled statuses. */}
+          <ScheduledStatusPanel settings={settings} onPersist={onPersist} />
+        </div>
+      </div>
     </div>
   );
 }

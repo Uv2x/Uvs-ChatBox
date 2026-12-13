@@ -3,7 +3,9 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { AppSettings, QuestAdbState } from '../shared/types';
+import { Clock, Plus } from 'lucide-react';
 import { TokenToggles } from './tokenToggles';
+import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 
 type Persist = (next: AppSettings) => void;
 
@@ -40,81 +42,74 @@ export function VrNotifyPanel(props: { settings: AppSettings; onPersist: Persist
 
   return (
     <div className="feat">
-      <h3>🔔 VR Notifications</h3>
-      <p className="small muted">
-        Pops a toast <b>inside your headset</b> for key events, so you don&apos;t have to check the
-        desktop window. <b>SteamVR only</b> (Quest Link / Air Link / Virtual Desktop) — a standalone
-        Quest can&apos;t receive these.
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfg.enabled}
-          onChange={(e) => save({ enabled: e.target.checked })}
-        />
-        Enable in-headset notifications
-      </label>
+      <FeatureHead
+        id="vrnotify"
+        title="VR Notifications"
+        desc={
+          <>
+            Pops a toast <b>inside your headset</b> for key events, so you don&apos;t have to check
+            the desktop window. SteamVR only (Quest Link / Air Link / Virtual Desktop).
+          </>
+        }
+        toggle={{
+          on: cfg.enabled,
+          onChange: (enabled) => save({ enabled }),
+          title: 'Enable in-headset notifications',
+        }}
+      />
 
-      <div className={cfg.enabled ? '' : 'muted'} style={{ opacity: cfg.enabled ? 1 : 0.5 }}>
-        <label className="chk mt">
-          <input
-            type="checkbox"
+      <FeatGrid>
+        <FeatSection title="Notify me">
+          <Check
             disabled={!cfg.enabled}
             checked={cfg.onStatusChange}
-            onChange={(e) => save({ onStatusChange: e.target.checked })}
+            onChange={(onStatusChange) => save({ onStatusChange })}
+            label="When my status changes"
           />
-          When my status changes
-        </label>
-        <label className="chk mt">
-          <input
-            type="checkbox"
+          <Check
             disabled={!cfg.enabled}
             checked={cfg.onLowBattery}
-            onChange={(e) => save({ onLowBattery: e.target.checked })}
+            onChange={(onLowBattery) => save({ onLowBattery })}
+            label="When a VR device battery is low"
           />
-          When a VR device battery is low
-        </label>
-        <label className="row grow small mt">
-          Low-battery threshold
-          <input
-            type="number"
-            min={5}
-            max={95}
-            disabled={!cfg.enabled || !cfg.onLowBattery}
-            value={cfg.lowBatteryPct}
-            onChange={(e) =>
-              save({ lowBatteryPct: Math.max(5, Math.min(95, Number(e.target.value) || 20)) })
-            }
-            style={{ width: 70 }}
-          />
-          %
-        </label>
-        <label className="row grow small mt">
-          Toast duration
-          <input
-            type="range"
-            min={2}
-            max={20}
-            step={1}
-            disabled={!cfg.enabled}
-            value={cfg.durationSec ?? 6}
-            onChange={(e) => save({ durationSec: Number(e.target.value) })}
-            className="grow"
-          />
-          <b style={{ minWidth: 34, textAlign: 'right' }}>{cfg.durationSec ?? 6}s</b>
-        </label>
-      </div>
+          <Field label="Low-battery threshold (%)" className="narrow">
+            <input
+              type="number"
+              min={5}
+              max={95}
+              disabled={!cfg.enabled || !cfg.onLowBattery}
+              value={cfg.lowBatteryPct}
+              onChange={(e) =>
+                save({ lowBatteryPct: Math.max(5, Math.min(95, Number(e.target.value) || 20)) })
+              }
+            />
+          </Field>
+        </FeatSection>
 
-      <div className="row mt">
-        <button className="btn ghost" disabled={testing} onClick={runTest}>
-          {testing ? 'Sending…' : '🔔 Send test toast'}
-        </button>
-      </div>
-      {result && (
-        <p className="small mt" style={{ wordBreak: 'break-word' }}>
-          {result}
-        </p>
-      )}
+        <FeatSection title="Toast">
+          <Field label={`Stays on screen for ${cfg.durationSec ?? 6}s`}>
+            <input
+              type="range"
+              min={2}
+              max={20}
+              step={1}
+              disabled={!cfg.enabled}
+              value={cfg.durationSec ?? 6}
+              onChange={(e) => save({ durationSec: Number(e.target.value) })}
+            />
+          </Field>
+          <div className="row">
+            <button className="btn ghost" disabled={testing} onClick={runTest}>
+              {testing ? 'Sending…' : 'Send test toast'}
+            </button>
+          </div>
+          {result && (
+            <p className="small" style={{ wordBreak: 'break-word' }}>
+              {result}
+            </p>
+          )}
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }
@@ -143,48 +138,56 @@ export function ScheduledStatusPanel(props: { settings: AppSettings; onPersist: 
   const remove = (id: string) => save(list.filter((s) => s.id !== id));
 
   return (
-    <div className="feat">
-      <h3>⏰ Scheduled Status</h3>
+    <div className="feat st-card">
+      <h3 className="st-h">
+        <Clock size={16} strokeWidth={1.5} aria-hidden /> Scheduled status
+      </h3>
       <p className="small muted">
-        Automatically switch to a status at a set local time — e.g. flip to Sleeping at 23:00. Fires
-        once when the clock reaches the time.
+        Switch to a status at a set local time, e.g. flip to Sleeping at{' '}
+        <b className="mono">23:00</b>. Fires once when the clock reaches it.
       </p>
-      {list.length === 0 && <em className="muted small">No schedules yet.</em>}
-      <div className="ss-list">
-        {list.map((s) => (
-          <div className="ss-row row" key={s.id}>
-            <label className="chk small">
-              <input
-                type="checkbox"
-                checked={s.enabled}
-                onChange={(e) => update(s.id, { enabled: e.target.checked })}
-              />
-            </label>
-            <input
-              type="time"
-              value={s.time}
-              onChange={(e) => update(s.id, { time: e.target.value })}
-            />
-            <select
-              value={s.statusId}
-              onChange={(e) => update(s.id, { statusId: e.target.value })}
-              className="grow"
-            >
-              {settings.statuses.map((st) => (
-                <option key={st.id} value={st.id}>
-                  {st.icon} {st.label}
-                </option>
-              ))}
-            </select>
-            <button className="btn ghost tiny" onClick={() => remove(s.id)}>
-              ✕
-            </button>
+      <div className="ss-box">
+        {list.length === 0 ? (
+          <span className="fs-empty">No schedules yet.</span>
+        ) : (
+          <div className="ss-list">
+            {list.map((s) => (
+              <div className="ss-row row" key={s.id}>
+                <input
+                  type="checkbox"
+                  aria-label="Schedule on"
+                  checked={s.enabled}
+                  onChange={(e) => update(s.id, { enabled: e.target.checked })}
+                />
+                <input
+                  type="time"
+                  value={s.time}
+                  onChange={(e) => update(s.id, { time: e.target.value })}
+                />
+                <select
+                  value={s.statusId}
+                  onChange={(e) => update(s.id, { statusId: e.target.value })}
+                  className="grow"
+                >
+                  {settings.statuses.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.icon} {st.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn ghost tiny"
+                  onClick={() => remove(s.id)}
+                  aria-label="Remove schedule"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <div className="row mt">
-        <button className="btn ghost" onClick={add}>
-          + Add schedule
+        )}
+        <button className="btn tiny" onClick={add}>
+          <Plus size={13} strokeWidth={1.75} aria-hidden /> Add schedule
         </button>
       </div>
     </div>
@@ -268,118 +271,113 @@ export function DiscordPanel(props: { settings: AppSettings; onPersist: Persist 
 
   return (
     <div className="feat">
-      <h3>💬 Discord Rich Presence</h3>
-      <p className="small muted">
-        Shows what you&apos;re up to on your <b>Discord profile</b> — e.g.{' '}
-        <i>Playing VRChat · In VRChat · 2h elapsed</i> — through the local Discord app. No login or
-        token; it talks to the Discord client already running on this PC.
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfg.enabled}
-          onChange={(e) => save({ enabled: e.target.checked })}
-        />
-        Enable Discord presence
-      </label>
-
-      <div className="small mt" style={{ color: slColor }}>
-        <b>Status:</b> {sl.text}
-        {status.error && sl.tone === 'warn' ? ` (${status.error})` : ''}
-      </div>
-
-      {/* One-time setup: a free Discord application id. */}
-      <ol className="small muted" style={{ paddingLeft: 18, marginTop: 8, lineHeight: 1.6 }}>
-        <li>
-          Go to <b>discord.com/developers/applications</b> → <b>New Application</b>. Name it
-          whatever you want the <b>&quot;Playing …&quot;</b> line to say (e.g. <i>VRChat</i>).
-        </li>
-        <li>
-          On the app&apos;s <b>General Information</b> page, copy the <b>Application ID</b> and
-          paste it below.
-        </li>
-        <li>
-          Make sure the <b>Discord desktop app</b> is running.
-        </li>
-      </ol>
-
-      <label className="grow mt small">
-        Discord Application ID
-        <input
-          type="text"
-          className="mono"
-          placeholder="e.g. 1180000000000000000"
-          value={cfg.clientId}
-          onChange={(e) => save({ clientId: e.target.value.trim() })}
-        />
-      </label>
-
-      <label className="grow mt small">
-        Line 1 (details)
-        <input
-          type="text"
-          value={cfg.details}
-          onChange={(e) => save({ details: e.target.value })}
-        />
-      </label>
-      <TokenToggles
-        template={cfg.details}
-        tokens={DISCORD_TOKENS}
-        onChange={(details) => save({ details })}
+      <FeatureHead
+        id="discord"
+        title="Discord Presence"
+        desc={
+          <>
+            Shows what you&apos;re up to on your <b>Discord profile</b> through the Discord app on
+            this PC. No login or token needed.
+          </>
+        }
+        toggle={{
+          on: cfg.enabled,
+          onChange: (enabled) => save({ enabled }),
+          title: 'Enable Discord presence',
+        }}
       />
-      <label className="grow mt small">
-        Line 2 (state)
-        <input type="text" value={cfg.state} onChange={(e) => save({ state: e.target.value })} />
-      </label>
-      <TokenToggles
-        template={cfg.state}
-        tokens={DISCORD_TOKENS}
-        onChange={(state) => save({ state })}
-      />
-      <p className="small muted mt">
-        Click a token to add or remove it. Song tokens show what&apos;s playing; world, instance and
-        player tokens fill in while you&apos;re in VRChat. Empty tokens are left out.
-      </p>
-      <div className="quest-note mt small">
-        <b>Discord will show:</b>
-        <div className="mt">{shown(preview?.details)}</div>
-        <div>{shown(preview?.state)}</div>
-      </div>
 
-      <label className="chk mt">
-        <input
-          type="checkbox"
-          checked={cfg.showElapsed}
-          onChange={(e) => save({ showElapsed: e.target.checked })}
-        />
-        Show elapsed timer (counts from when VRChat launched)
-      </label>
-
-      <details className="mt">
-        <summary className="small muted">Optional artwork</summary>
-        <p className="small muted mt">
-          Upload art under <b>Rich Presence → Art Assets</b> in the Discord app, then put an
-          asset&apos;s <b>name</b> here as the large image.
-        </p>
-        <div className="row" style={{ gap: 8 }}>
-          <label className="grow small">
-            Large image key
+      <FeatGrid>
+        <FeatSection title="Setup">
+          <div className="small" style={{ color: slColor }}>
+            <b>Status:</b> {sl.text}
+            {status.error && sl.tone === 'warn' ? ` (${status.error})` : ''}
+          </div>
+          <ol className="small muted fs-steps">
+            <li>
+              Go to <b>discord.com/developers/applications</b> → <b>New Application</b>. Name it
+              whatever you want the <b>&quot;Playing …&quot;</b> line to say (e.g. <i>VRChat</i>).
+            </li>
+            <li>
+              On the app&apos;s <b>General Information</b> page, copy the <b>Application ID</b> and
+              paste it below.
+            </li>
+            <li>
+              Make sure the <b>Discord desktop app</b> is running.
+            </li>
+          </ol>
+          <Field label="Discord Application ID">
             <input
               type="text"
-              value={cfg.largeImageKey}
-              onChange={(e) => save({ largeImageKey: e.target.value.trim() })}
+              className="mono"
+              placeholder="e.g. 1180000000000000000"
+              value={cfg.clientId}
+              onChange={(e) => save({ clientId: e.target.value.trim() })}
             />
-          </label>
-          <label className="grow small">
-            Large image tooltip
+          </Field>
+        </FeatSection>
+
+        <FeatSection title="What Discord shows">
+          <Field label="Line 1 (details)">
             <input
               type="text"
-              value={cfg.largeImageText}
-              onChange={(e) => save({ largeImageText: e.target.value })}
+              value={cfg.details}
+              onChange={(e) => save({ details: e.target.value })}
             />
-          </label>
-        </div>
-      </details>
+          </Field>
+          <TokenToggles
+            template={cfg.details}
+            tokens={DISCORD_TOKENS}
+            onChange={(details) => save({ details })}
+          />
+          <Field label="Line 2 (state)">
+            <input
+              type="text"
+              value={cfg.state}
+              onChange={(e) => save({ state: e.target.value })}
+            />
+          </Field>
+          <TokenToggles
+            template={cfg.state}
+            tokens={DISCORD_TOKENS}
+            onChange={(state) => save({ state })}
+          />
+          <div className="fs-preview stack">
+            <span className="fs-preview-k">Preview</span>
+            <span>{shown(preview?.details)}</span>
+            <span>{shown(preview?.state)}</span>
+          </div>
+          <Check
+            checked={cfg.showElapsed}
+            onChange={(showElapsed) => save({ showElapsed })}
+            label="Show elapsed timer"
+            hint="Counts from when VRChat launched."
+          />
+        </FeatSection>
+
+        <FeatSection title="Artwork (optional)" wide>
+          <p className="small muted">
+            Upload art under <b>Rich Presence → Art Assets</b> in the Discord developer page, then
+            put an asset&apos;s <b>name</b> here as the large image.
+          </p>
+          <div className="fld-row">
+            <Field label="Large image key" className="grow">
+              <input
+                type="text"
+                value={cfg.largeImageKey}
+                onChange={(e) => save({ largeImageKey: e.target.value.trim() })}
+              />
+            </Field>
+            <Field label="Large image tooltip" className="grow">
+              <input
+                type="text"
+                value={cfg.largeImageText}
+                onChange={(e) => save({ largeImageText: e.target.value })}
+              />
+            </Field>
+          </div>
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }
@@ -407,122 +405,119 @@ export function VrOverlayPanel(props: { settings: AppSettings; onPersist: Persis
 
   return (
     <div className="feat">
-      <h3>🎛️ VR Overlay (control panel)</h3>
-      <p className="small muted">
-        A laser-clickable panel in VR — switch status, clear pins, and toggle dictation without
-        taking the headset off. Choose a <b>dashboard tab</b>
-        (open with the SteamVR system button) or an always-visible <b>wrist</b>
-        panel on a controller. <b>SteamVR only</b> (Quest Link / Air Link / Virtual Desktop).
-      </p>
-      <label className="chk">
-        <input
-          type="checkbox"
-          checked={cfg.enabled}
-          onChange={(e) => save({ enabled: e.target.checked })}
-        />
-        Enable VR control overlay
-      </label>
+      <FeatureHead
+        id="vroverlay"
+        title="VR Overlay"
+        desc={
+          <>
+            A laser-clickable control panel in VR — switch status, clear pins and dictate without
+            taking the headset off. SteamVR only (Quest Link / Air Link / Virtual Desktop).
+          </>
+        }
+        toggle={{
+          on: cfg.enabled,
+          onChange: (enabled) => save({ enabled }),
+          title: 'Enable VR control overlay',
+        }}
+      />
 
-      {/* Mode: dashboard tab vs always-visible wrist panel. */}
-      <div className="row mt" style={{ opacity: cfg.enabled ? 1 : 0.5 }}>
-        <label className="small">
-          Placement
-          <select
-            className="mini-input"
-            disabled={!cfg.enabled}
-            value={cfg.mode ?? 'dashboard'}
-            onChange={(e) => save({ mode: e.target.value as 'dashboard' | 'wrist' })}
-            style={{ marginLeft: 8 }}
-          >
-            <option value="dashboard">Dashboard tab (system button)</option>
-            <option value="wrist">Wrist — always visible on a controller</option>
-          </select>
-        </label>
-      </div>
-
-      {(cfg.mode ?? 'dashboard') === 'wrist' && (
-        <div className="quest-note mt" style={{ opacity: cfg.enabled ? 1 : 0.5 }}>
-          <p className="small muted">
-            Floats on your chosen controller — point at it with the <b>other</b> controller and pull
-            the trigger to click. Adjust the sliders live while wearing the headset until it sits
-            right.
-          </p>
-          <label className="row small mt">
-            Attach to
+      <FeatGrid>
+        <FeatSection title="Placement">
+          <Field label="Where it appears">
             <select
-              className="mini-input"
               disabled={!cfg.enabled}
-              value={cfg.hand ?? 'left'}
-              onChange={(e) => save({ hand: e.target.value as 'left' | 'right' })}
-              style={{ marginLeft: 8 }}
+              value={cfg.mode ?? 'dashboard'}
+              onChange={(e) => save({ mode: e.target.value as 'dashboard' | 'wrist' })}
             >
-              <option value="left">Left controller</option>
-              <option value="right">Right controller</option>
+              <option value="dashboard">Dashboard tab (system button)</option>
+              <option value="wrist">Wrist — always visible on a controller</option>
             </select>
-          </label>
-          {(
-            [
-              ['Size', 'sizeCm', 8, 40, 'cm'],
-              ['Tilt', 'tiltDeg', -90, 20, '°'],
-              ['Up', 'upCm', -15, 20, 'cm'],
-              ['Toward you', 'fwdCm', -15, 25, 'cm'],
-              ['Right', 'rightCm', -20, 20, 'cm'],
-            ] as const
-          ).map(([label, key, min, max, unit]) => {
-            const dflt: Record<string, number> = {
-              sizeCm: 22,
-              tiltDeg: -50,
-              upCm: 2,
-              fwdCm: 6,
-              rightCm: 0,
-            };
-            const val = (cfg[key as keyof VrOverlayCfg] as number | undefined) ?? dflt[key];
-            return (
-              <label className="row grow small mt" key={key}>
-                <span style={{ minWidth: 88 }}>{label}</span>
-                <input
-                  type="range"
-                  min={min}
-                  max={max}
-                  step={1}
+          </Field>
+          {(cfg.mode ?? 'dashboard') === 'wrist' && (
+            <>
+              <p className="small muted">
+                Floats on your chosen controller — point at it with the <b>other</b> controller and
+                pull the trigger to click. Adjust the sliders while wearing the headset until it
+                sits right.
+              </p>
+              <Field label="Attach to">
+                <select
                   disabled={!cfg.enabled}
-                  value={val}
-                  onChange={(e) => save({ [key]: Number(e.target.value) } as Partial<VrOverlayCfg>)}
-                  className="grow"
-                />
-                <b style={{ minWidth: 46, textAlign: 'right' }}>
-                  {val}
-                  {unit}
-                </b>
-              </label>
-            );
-          })}
-        </div>
-      )}
+                  value={cfg.hand ?? 'left'}
+                  onChange={(e) => save({ hand: e.target.value as 'left' | 'right' })}
+                >
+                  <option value="left">Left controller</option>
+                  <option value="right">Right controller</option>
+                </select>
+              </Field>
+              {(
+                [
+                  ['Size', 'sizeCm', 8, 40, 'cm'],
+                  ['Tilt', 'tiltDeg', -90, 20, '°'],
+                  ['Up', 'upCm', -15, 20, 'cm'],
+                  ['Toward you', 'fwdCm', -15, 25, 'cm'],
+                  ['Right', 'rightCm', -20, 20, 'cm'],
+                ] as const
+              ).map(([label, key, min, max, unit]) => {
+                const dflt: Record<string, number> = {
+                  sizeCm: 22,
+                  tiltDeg: -50,
+                  upCm: 2,
+                  fwdCm: 6,
+                  rightCm: 0,
+                };
+                const val = (cfg[key as keyof VrOverlayCfg] as number | undefined) ?? dflt[key];
+                return (
+                  <label className="slider-row" key={key}>
+                    <span>{label}</span>
+                    <input
+                      type="range"
+                      min={min}
+                      max={max}
+                      step={1}
+                      disabled={!cfg.enabled}
+                      value={val}
+                      onChange={(e) =>
+                        save({ [key]: Number(e.target.value) } as Partial<VrOverlayCfg>)
+                      }
+                    />
+                    <b className="mono">
+                      {val}
+                      {unit}
+                    </b>
+                  </label>
+                );
+              })}
+            </>
+          )}
+        </FeatSection>
 
-      <p className="small muted mt">
-        Status buttons to show (pick up to 6 — leave all unchecked to use the first 6). The panel
-        always adds <b>🧹 Clear pins</b> and <b>🎤 Dictate</b>.
-      </p>
-      <div className="status-row" style={{ opacity: cfg.enabled ? 1 : 0.5 }}>
-        {settings.statuses.map((s) => {
-          const on = effective.includes(s.id);
-          const isExplicit = chosen.includes(s.id);
-          const capped = !isExplicit && chosen.length >= 6;
-          return (
-            <button
-              key={s.id}
-              className={`status-btn ${on ? 'on' : ''} ${capped ? 'disabled' : ''}`}
-              disabled={!cfg.enabled || capped}
-              onClick={() => toggleStatus(s.id)}
-              title={capped ? 'Max 6 chosen' : on ? 'Shown on overlay' : 'Add to overlay'}
-            >
-              <span>{s.icon}</span>
-              {s.label}
-            </button>
-          );
-        })}
-      </div>
+        <FeatSection title="Status buttons">
+          <p className="small muted">
+            Pick up to 6 (none picked = the first 6). The panel always adds <b>Clear pins</b> and{' '}
+            <b>Dictate</b>.
+          </p>
+          <div className="status-row" style={{ opacity: cfg.enabled ? 1 : 0.5 }}>
+            {settings.statuses.map((s) => {
+              const on = effective.includes(s.id);
+              const isExplicit = chosen.includes(s.id);
+              const capped = !isExplicit && chosen.length >= 6;
+              return (
+                <button
+                  key={s.id}
+                  className={`status-btn ${on ? 'on' : ''} ${capped ? 'disabled' : ''}`}
+                  disabled={!cfg.enabled || capped}
+                  onClick={() => toggleStatus(s.id)}
+                  title={capped ? 'Max 6 chosen' : on ? 'Shown on overlay' : 'Add to overlay'}
+                >
+                  <span>{s.icon}</span>
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }
@@ -592,19 +587,6 @@ export function BatteryPanel(props: { settings: AppSettings; onPersist: Persist 
     };
   }, []);
 
-  const mod = settings.modules.find((m) => m.id === 'battery');
-  const on = !!mod?.enabled;
-  const setShow = (show: boolean) =>
-    onPersist({
-      ...settings,
-      modules: settings.modules.map((m) => (m.id === 'battery' ? { ...m, enabled: show } : m)),
-    });
-  const setTemplate = (template: string) =>
-    onPersist({
-      ...settings,
-      modules: settings.modules.map((m) => (m.id === 'battery' ? { ...m, template } : m)),
-    });
-
   const icon = (k: string) =>
     k === 'hmd' ? '🥽' : k === 'controller' ? '🎮' : k === 'tracker' ? '📍' : '🔋';
 
@@ -628,108 +610,93 @@ export function BatteryPanel(props: { settings: AppSettings; onPersist: Persist 
 
   return (
     <div className="feat">
-      <h3>🔋 Battery</h3>
-      <p className="small muted">
-        Shows the battery of your <b>headset, controllers and trackers</b> from SteamVR — Quest over
-        Link or Air Link, Index, Vive, SlimeVR and more. Falls back to the PC/laptop battery when
-        nothing in VR reports one.
-      </p>
-      <p className="small muted">
-        Quest Touch controllers don&apos;t report their battery to the PC over Link, so they
-        aren&apos;t listed.
-      </p>
-      <label className="chk">
-        <input type="checkbox" checked={on} onChange={(e) => setShow(e.target.checked)} />
-        Show battery in chatbox
-      </label>
-      <div className="svr-status">
-        {!devices ? (
-          <em className="muted small">Reading…</em>
-        ) : devices.length > 0 ? (
-          <ul className="kv">
-            {devices.map((d, i) => (
-              <li key={i}>
-                <span>
-                  {icon(d.kind)} {d.name}
-                </span>
-                <b>
-                  {d.percent}% {d.charging ? '⚡' : ''}
-                </b>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="small muted">
-            No battery reading — start SteamVR with your headset connected.
-          </div>
-        )}
-      </div>
-
-      {/* Optional: Quest headset over USB (adb). Collapsed — most people
-          never need it, since SteamVR already reports the headset. */}
-      <details className="quest-note mt" open={!!adb && adb.state !== 'no-adb'}>
-        <summary className="small">Optional: read the Quest headset over USB (adb)</summary>
-        <div className="small mt" style={{ color: hintColor }}>
-          <b>Status:</b> {hint.msg}
-        </div>
-        {adb && adb.state === 'no-adb' && (
-          <ol className="small muted" style={{ paddingLeft: 18, marginTop: 6, lineHeight: 1.6 }}>
-            <li>
-              In the <b>Meta Horizon</b> phone app: Menu → Devices → your headset →{' '}
-              <b>Developer Mode</b> → ON (needs a free Meta developer account).
-            </li>
-            <li>
-              Download <b>Android platform-tools</b> from
-              developer.android.com/tools/releases/platform-tools, unzip it.
-            </li>
-            <li>
-              Paste the full path to that folder&apos;s <code>adb.exe</code> below.
-            </li>
-            <li>
-              Plug in the Link cable, put the headset on, tap <b>Allow USB debugging</b>.
-            </li>
-            <li>Hit Re-scan.</li>
-          </ol>
-        )}
-        <label className="grow mt small">
-          Path to adb.exe (optional — auto-detected if in PATH / platform-tools)
-          <input
-            type="text"
-            className="mono"
-            placeholder="C:\platform-tools\adb.exe"
-            value={settings.questAdbPath ?? ''}
-            onChange={(e) => onPersist({ ...settings, questAdbPath: e.target.value })}
-          />
-        </label>
-        {diag && (
-          <div className="mono small muted mt" style={{ wordBreak: 'break-all' }}>
-            Troubleshooting details: {diag}
-          </div>
-        )}
-      </details>
-
-      <div className="row mt">
-        <button className="btn ghost tiny" disabled={scanning} onClick={rescan}>
-          {scanning ? 'Scanning…' : '↻ Re-scan'}
-        </button>
-      </div>
-      <label className="grow mt">
-        Chatbox line format
-        <input
-          type="text"
-          value={mod?.template ?? '{devices}'}
-          onChange={(e) => setTemplate(e.target.value)}
-        />
-      </label>
-      <TokenToggles
-        template={mod?.template ?? '{devices}'}
-        tokens={['devices', 'percent', 'charging', 'status']}
-        onChange={setTemplate}
+      <FeatureHead
+        id="battery"
+        title="Battery"
+        desc={
+          <>
+            Shows the battery of your <b>headset, controllers and trackers</b> from SteamVR — Quest
+            over Link or Air Link, Index, Vive, SlimeVR and more. Falls back to the PC battery when
+            nothing in VR reports one.
+          </>
+        }
       />
-      <p className="small muted mt">
-        <code>{`{devices}`}</code> lists them all (🥽/🎮/📍); <code>{`{percent}`}</code> is the
-        first device. Requires <b>Live Updates</b> + <b>SteamVR</b> running.
-      </p>
+
+      <FeatGrid>
+        <FeatSection title="Devices">
+          <div className="svr-status">
+            {!devices ? (
+              <em className="muted small">Reading…</em>
+            ) : devices.length > 0 ? (
+              <ul className="kv">
+                {devices.map((d, i) => (
+                  <li key={i}>
+                    <span>
+                      {icon(d.kind)} {d.name}
+                    </span>
+                    <b>
+                      {d.percent}% {d.charging ? '⚡' : ''}
+                    </b>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="small muted">
+                No battery reading — start SteamVR with your headset connected.
+              </div>
+            )}
+          </div>
+          <div className="row">
+            <button className="btn ghost tiny" disabled={scanning} onClick={rescan}>
+              {scanning ? 'Scanning…' : '↻ Re-scan'}
+            </button>
+          </div>
+          <p className="small muted">
+            <code>{`{devices}`}</code> lists them all; <code>{`{percent}`}</code> is the first
+            device. Quest Touch controllers don&apos;t report their battery over Link, so they
+            aren&apos;t listed. Needs <b>Live Updates</b> + <b>SteamVR</b> running.
+          </p>
+        </FeatSection>
+
+        <FeatSection title="Quest headset over USB (optional)">
+          <div className="small" style={{ color: hintColor }}>
+            <b>Status:</b> {hint.msg}
+          </div>
+          {adb && adb.state === 'no-adb' && (
+            <ol className="small muted fs-steps">
+              <li>
+                In the <b>Meta Horizon</b> phone app: Menu → Devices → your headset →{' '}
+                <b>Developer Mode</b> → ON (needs a free Meta developer account).
+              </li>
+              <li>
+                Download <b>Android platform-tools</b> from
+                developer.android.com/tools/releases/platform-tools, unzip it.
+              </li>
+              <li>
+                Paste the full path to that folder&apos;s <code>adb.exe</code> below.
+              </li>
+              <li>
+                Plug in the Link cable, put the headset on, tap <b>Allow USB debugging</b>.
+              </li>
+              <li>Hit Re-scan.</li>
+            </ol>
+          )}
+          <Field label="Path to adb.exe (auto-detected if in PATH / platform-tools)">
+            <input
+              type="text"
+              className="mono"
+              placeholder="C:\platform-tools\adb.exe"
+              value={settings.questAdbPath ?? ''}
+              onChange={(e) => onPersist({ ...settings, questAdbPath: e.target.value })}
+            />
+          </Field>
+          {diag && (
+            <div className="mono small muted" style={{ wordBreak: 'break-all' }}>
+              Troubleshooting details: {diag}
+            </div>
+          )}
+        </FeatSection>
+      </FeatGrid>
     </div>
   );
 }

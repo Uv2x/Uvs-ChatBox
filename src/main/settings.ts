@@ -112,7 +112,7 @@ const DEFAULTS: AppSettings = {
     showVram: true,
   },
   appearance: {
-    theme: 'obsidian',
+    theme: 'noir',
     backgroundData: '',
     backgroundOpacity: 0.35,
     backgroundBlur: 3,

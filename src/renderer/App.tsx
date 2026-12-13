@@ -22,13 +22,31 @@ import { ThemeEditor } from './themeEditor';
 import logoUrl from './assets/logo.png';
 import { EmojiPicker } from './emojiPicker';
 import { orderedFeatures as computeOrderedFeatures } from './featureList';
-import { TokenToggles, tokensFromHint } from './tokenToggles';
+import {
+  Check,
+  FeatGrid,
+  FeatSection,
+  FeatureHead,
+  Field,
+  ModuleControlsContext,
+  type ModuleControls,
+} from './featureLayout';
 import { WeatherPanel, VoiceCommandsPanel, ClipsPanel, WhisperPanel } from './vrcoscPanels';
 import { StatusTab } from './statusTab';
 import { HealthPanel } from './healthPanel';
 import { UpdateBanner } from './updateBanner';
 import { BatteryPanel, VrNotifyPanel, VrOverlayPanel, DiscordPanel } from './vrcoscPanels2';
 import { FriendAlertsPanel, SessionRecapPanel } from './socialPanels';
+import { NavIcon, FeatureIcon } from './icons';
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronRight,
+  Mic,
+  Play,
+  Send as SendIcon,
+  Square,
+} from 'lucide-react';
 import { WhatsNewModal } from './whatsNew';
 import { whatsNew, recentChanges, type ChangelogEntry } from '../shared/changelog';
 
@@ -38,42 +56,8 @@ import { whatsNew, recentChanges, type ChangelogEntry } from '../shared/changelo
 // FEATURE_MODULES + orderedFeatures now live in ./featureList (imported at
 // the top) so App and Settings share one source of truth for the feature list.
 
-/** Maps a feature-rail id to its corresponding chatbox-module id in
- *  settings.modules. Only feature rows that actually drive a chatbox line
- *  appear here; pure-UI features (STT, Persona) are absent — they
- *  don't have a module toggle. */
-const FEATURE_TO_MODULE: Record<string, ModuleId> = {
-  audio: 'audiostatus',
-  afk: 'afk',
-  media: 'media',
-  clock: 'clock',
-  timezones: 'timezone',
-  custom: 'custom',
-  pc: 'pcComponents',
-  network: 'network',
-  weather: 'weather',
-  session: 'session',
-};
-
-// MODULE_LABELS was used by the now-removed standalone Modules tab. The
-// per-feature panels use their own h3 headings, so the lookup is gone.
-
-const MODULE_HINTS: Record<ModuleId, string> = {
-  custom: '{custom}',
-  media: '{title} {artist} {album} {status} {bar} {time} {elapsed} {total}',
-  clock: '{time}',
-  pcComponents:
-    '{cpuName} {cpuLoad} {cpuTemp} {gpuName} {gpuLoad} {gpuTemp} {ramUsed} {ramTotal} {vramTotal}',
-  network: '{netDown} {netUp}',
-  audiostatus: '{status}',
-  afk: '{status} {idle}',
-  timezone: '{label} {time} {icon}',
-  vrchat: '{world} {instanceType} {playerCount} {lastJoin} {lastLeave} {avatar}',
-  // VRCOSC-ported modules.
-  weather: '{city} {temp} {tempC} {tempF} {desc} {code} {windKph}',
-  battery: '{devices} {percent} {charging} {status}',
-  session: '{session}',
-};
+// The feature → chatbox-module map and each module's template tokens live in
+// ./featureLayout, next to the shared header of every Features page.
 
 /** Curated list of the most-used IANA timezone identifiers, grouped roughly
  *  by region. Covers nearly every VRChat user's home zone without exposing
@@ -448,7 +432,7 @@ export function App() {
   // unconditional; falls back to defaults until settings load).
   useAppearance(
     settings?.appearance ?? {
-      theme: 'midnight',
+      theme: 'noir',
       backgroundData: '',
       backgroundOpacity: 0.35,
       backgroundBlur: 3,
@@ -597,43 +581,12 @@ export function App() {
    *  the on/off switch, reorder arrows, and template editor that used to
    *  live on the dedicated Modules tab. Returns null for features that
    *  don't correspond to a chatbox module (Persona, etc.). */
-  const renderModuleHeader = (featureId: string) => {
-    const moduleId = FEATURE_TO_MODULE[featureId];
-    if (!moduleId) return null;
-    const m = settings.modules.find((x) => x.id === moduleId);
-    if (!m) return null;
-    return (
-      <div className={`module-inline ${m.enabled ? 'on' : ''}`}>
-        <label className="switch">
-          <input type="checkbox" checked={m.enabled} onChange={() => toggleModule(m.id)} />
-          <span className="slider" />
-        </label>
-        <span className="module-inline-label">{m.enabled ? 'Enabled in chatbox' : 'Disabled'}</span>
-        <div className="order-btns">
-          <button onClick={() => moveModule(m.id, -1)} title="Move up in chatbox order">
-            ▲
-          </button>
-          <button onClick={() => moveModule(m.id, 1)} title="Move down in chatbox order">
-            ▼
-          </button>
-        </div>
-        {m.enabled && (
-          <>
-            <input
-              className="mini-input mono module-inline-template"
-              value={m.template || ''}
-              onChange={(e) => updateTemplate(m.id, e.target.value)}
-              placeholder="template — add emoji / text; toggle tokens below"
-            />
-            <TokenToggles
-              template={m.template || ''}
-              tokens={tokensFromHint(MODULE_HINTS[m.id])}
-              onChange={(t) => updateTemplate(m.id, t)}
-            />
-          </>
-        )}
-      </div>
-    );
+  // Lets each Features page header switch, reorder and edit its chatbox line.
+  const moduleControls: ModuleControls = {
+    modules: settings.modules,
+    toggle: toggleModule,
+    move: moveModule,
+    setTemplate: updateTemplate,
   };
 
   return (
@@ -654,14 +607,18 @@ export function App() {
             className={`sb-item ${tab === 'control' ? 'on' : ''}`}
             onClick={() => setTab('control')}
           >
-            <span className="sb-icon">🎛️</span>
+            <span className="sb-icon">
+              <NavIcon id="control" />
+            </span>
             <span className="sb-label">Control</span>
           </button>
           <button
             className={`sb-item ${tab === 'status' ? 'on' : ''}`}
             onClick={() => setTab('status')}
           >
-            <span className="sb-icon">📌</span>
+            <span className="sb-icon">
+              <NavIcon id="status" />
+            </span>
             <span className="sb-label">Status</span>
           </button>
           {!settings.simpleMode && (
@@ -671,9 +628,13 @@ export function App() {
                 onClick={() => setFeaturesOpen((o) => !o)}
                 title="Show / hide the feature list"
               >
-                <span className="sb-icon">✨</span>
+                <span className="sb-icon">
+                  <NavIcon id="features" />
+                </span>
                 <span className="sb-label">Features</span>
-                <span className="sb-caret">{featuresOpen ? '▾' : '▸'}</span>
+                <span className="sb-caret">
+                  {featuresOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                </span>
               </button>
               {/* Feature sub-nav: slides open under the Features item.
                   Picking one shows its panel on the right; the parent
@@ -689,7 +650,9 @@ export function App() {
                         setTab('features');
                       }}
                     >
-                      <span className="sb-icon">{m.icon}</span>
+                      <span className="sb-icon">
+                        <FeatureIcon id={m.id} fallback={m.icon} />
+                      </span>
                       <span className="sb-label">{m.label}</span>
                     </button>
                   ))}
@@ -701,14 +664,18 @@ export function App() {
             className={`sb-item ${tab === 'connection' ? 'on' : ''}`}
             onClick={() => setTab('connection')}
           >
-            <span className="sb-icon">🔌</span>
+            <span className="sb-icon">
+              <NavIcon id="connection" />
+            </span>
             <span className="sb-label">Connection</span>
           </button>
           <button
             className={`sb-item ${tab === 'health' ? 'on' : ''}`}
             onClick={() => setTab('health')}
           >
-            <span className="sb-icon">🩺</span>
+            <span className="sb-icon">
+              <NavIcon id="health" />
+            </span>
             <span className="sb-label">System Check</span>
           </button>
           {!settings.simpleMode && (
@@ -716,7 +683,9 @@ export function App() {
               className={`sb-item ${tab === 'theme' ? 'on' : ''}`}
               onClick={() => setTab('theme')}
             >
-              <span className="sb-icon">🎨</span>
+              <span className="sb-icon">
+                <NavIcon id="theme" />
+              </span>
               <span className="sb-label">Theme</span>
             </button>
           )}
@@ -726,7 +695,9 @@ export function App() {
             className={`sb-item ${tab === 'settings' ? 'on' : ''}`}
             onClick={() => setTab('settings')}
           >
-            <span className="sb-icon">⚙️</span>
+            <span className="sb-icon">
+              <NavIcon id="settings" />
+            </span>
             <span className="sb-label">Settings</span>
           </button>
           <button
@@ -735,7 +706,9 @@ export function App() {
             disabled={saving}
             title="Save all settings now"
           >
-            <span className="sb-icon">💾</span>
+            <span className="sb-icon">
+              <NavIcon id="save" />
+            </span>
             <span className="sb-label">{saving ? 'Saving…' : 'Save'}</span>
           </button>
         </div>
@@ -744,21 +717,26 @@ export function App() {
       <div className="main-col">
         <header className="topbar">
           <h2 className="page-title">
-            {tab === 'control'
-              ? 'Control'
-              : tab === 'status'
-                ? 'Status'
-                : tab === 'features'
-                  ? 'Features'
-                  : tab === 'connection'
-                    ? 'Connection'
-                    : tab === 'health'
-                      ? 'System Check'
-                      : tab === 'theme'
-                        ? 'Theme'
-                        : tab === 'settings'
-                          ? 'Settings'
-                          : ''}
+            {tab === 'control' ? (
+              'Control'
+            ) : tab === 'status' ? (
+              'Status'
+            ) : tab === 'features' ? (
+              <>
+                <span className="crumb">Features /</span>
+                {orderedFeatures.find((m) => m.id === featureModule)?.label ?? 'Features'}
+              </>
+            ) : tab === 'connection' ? (
+              'Connection'
+            ) : tab === 'health' ? (
+              'System Check'
+            ) : tab === 'theme' ? (
+              'Theme'
+            ) : tab === 'settings' ? (
+              'Settings'
+            ) : (
+              ''
+            )}
           </h2>
           <div className="top-right">
             {settings.externalChatbox && (
@@ -830,20 +808,28 @@ export function App() {
                             : 'Start dictation (Windows speech recognition)'
                     }
                   >
-                    {sttState === 'listening' ? '● REC' : sttState === 'starting' ? '…' : '🎙️'}
+                    {sttState === 'listening' ? (
+                      '● REC'
+                    ) : sttState === 'starting' ? (
+                      '…'
+                    ) : (
+                      <Mic size={16} strokeWidth={1.5} aria-label="Dictate" />
+                    )}
                   </button>
                   <button
                     className="btn ghost"
                     onClick={saveManualMessage}
                     title="Save this message for reuse (persists across restarts)"
                   >
-                    ★ Save
+                    <Bookmark size={15} strokeWidth={1.5} aria-hidden />
+                    Save
                   </button>
                   <button className="btn ghost" onClick={clearAll}>
                     Clear
                   </button>
                   <button className="btn primary" onClick={sendManual}>
-                    Send ⏎
+                    <SendIcon size={15} strokeWidth={1.5} aria-hidden />
+                    Send
                   </button>
                 </div>
               </div>
@@ -899,7 +885,11 @@ export function App() {
               <h2 className="panel-title mt">Chatbox Preview</h2>
               <div className="preview">
                 {preview ? (
-                  preview.split('\n').map((l, i) => <div key={i}>{l}</div>)
+                  <div className="preview-bubble">
+                    {preview.split('\n').map((l, i) => (
+                      <div key={i}>{l}</div>
+                    ))}
+                  </div>
                 ) : (
                   <span className="muted">
                     Enable modules and start live updates to see output.
@@ -908,7 +898,8 @@ export function App() {
               </div>
 
               <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
-                {live ? '■ Stop Live Updates' : '▶ Start Live Updates'}
+                {live ? <Square size={14} aria-hidden /> : <Play size={14} aria-hidden />}
+                {live ? 'Stop Live Updates' : 'Start Live Updates'}
               </button>
 
               <div className="mt">
@@ -929,462 +920,470 @@ export function App() {
             )}
 
             {tab === 'features' && (
-              <div className="features-shell">
-                {/* Feature sub-nav lives in the sidebar now; the chosen
+              <ModuleControlsContext.Provider value={moduleControls}>
+                <div className="features-shell">
+                  {/* Feature sub-nav lives in the sidebar now; the chosen
                   feature's panel renders here on the right. */}
-                <div className="feat-content">
-                  {/* Mute/Deaf */}
-                  {featureModule === 'audio' && (
-                    <div className="feat">
-                      <h3>🔇 Mute / Deaf Alert</h3>
-                      {renderModuleHeader('audio')}
-                      <p className="small muted">
-                        Listens to /avatar/parameters/MuteSelf &amp; Earmuffs on listen port.
-                      </p>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={settings.audioStatus.notify}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              audioStatus: { ...settings.audioStatus, notify: e.target.checked },
-                            })
-                          }
+                  <div className="feat-content">
+                    {/* Mute/Deaf */}
+                    {featureModule === 'audio' && (
+                      <div className="feat">
+                        <FeatureHead
+                          id="audio"
+                          title="Mute / Deaf Alert"
+                          desc="Shows in the chatbox when you're muted or deafened in VRChat (MuteSelf and Earmuffs on the listen port)."
                         />
-                        Announce unmute transitions
-                      </label>
-                      <div className="trip">
-                        <input
-                          className="mini-input"
-                          value={settings.audioStatus.mutedLabel}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              audioStatus: { ...settings.audioStatus, mutedLabel: e.target.value },
-                            })
-                          }
-                        />
-                        <input
-                          className="mini-input"
-                          value={settings.audioStatus.deafLabel}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              audioStatus: { ...settings.audioStatus, deafLabel: e.target.value },
-                            })
-                          }
-                        />
-                        <input
-                          className="mini-input"
-                          value={settings.audioStatus.unmutedLabel}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              audioStatus: {
-                                ...settings.audioStatus,
-                                unmutedLabel: e.target.value,
-                              },
-                            })
-                          }
-                        />
+                        <FeatGrid>
+                          <FeatSection title="Announcements">
+                            <Check
+                              checked={settings.audioStatus.notify}
+                              onChange={(notify) =>
+                                persist({
+                                  ...settings,
+                                  audioStatus: { ...settings.audioStatus, notify },
+                                })
+                              }
+                              label="Announce when you unmute"
+                            />
+                          </FeatSection>
+                          <FeatSection title="Labels">
+                            <div className="fld-row">
+                              <Field label="Muted" className="grow">
+                                <input
+                                  value={settings.audioStatus.mutedLabel}
+                                  onChange={(e) =>
+                                    persist({
+                                      ...settings,
+                                      audioStatus: {
+                                        ...settings.audioStatus,
+                                        mutedLabel: e.target.value,
+                                      },
+                                    })
+                                  }
+                                />
+                              </Field>
+                              <Field label="Deafened" className="grow">
+                                <input
+                                  value={settings.audioStatus.deafLabel}
+                                  onChange={(e) =>
+                                    persist({
+                                      ...settings,
+                                      audioStatus: {
+                                        ...settings.audioStatus,
+                                        deafLabel: e.target.value,
+                                      },
+                                    })
+                                  }
+                                />
+                              </Field>
+                              <Field label="Unmuted" className="grow">
+                                <input
+                                  value={settings.audioStatus.unmutedLabel}
+                                  onChange={(e) =>
+                                    persist({
+                                      ...settings,
+                                      audioStatus: {
+                                        ...settings.audioStatus,
+                                        unmutedLabel: e.target.value,
+                                      },
+                                    })
+                                  }
+                                />
+                              </Field>
+                            </div>
+                          </FeatSection>
+                        </FeatGrid>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* AFK */}
-                  {/* Spotify (and any other Windows Media Session source).
+                    {/* AFK */}
+                    {/* Spotify (and any other Windows Media Session source).
                   The module header at the top controls the chatbox "now
                   playing" line. The lyrics toggle below adds the synced
                   lyric line, so it's all music-related controls in one
                   place. */}
-                  {featureModule === 'media' && (
-                    <SpotifyPanel
-                      settings={settings}
-                      onPersist={persist}
-                      renderModuleHeader={renderModuleHeader}
-                    />
-                  )}
+                    {featureModule === 'media' && (
+                      <SpotifyPanel settings={settings} onPersist={persist} />
+                    )}
 
-                  {/* Clock — single 24h toggle lives in the Connection tab; here
+                    {/* Clock — single 24h toggle lives in the Connection tab; here
                   we expose the module enable + template. */}
-                  {featureModule === 'clock' && (
-                    <div className="feat">
-                      <h3>🕐 Clock</h3>
-                      {renderModuleHeader('clock')}
-                      <label className="chk mt">
-                        <input
-                          type="checkbox"
-                          checked={settings.clock24h}
-                          onChange={(e) => persist({ ...settings, clock24h: e.target.checked })}
+                    {featureModule === 'clock' && (
+                      <div className="feat">
+                        <FeatureHead
+                          id="clock"
+                          title="Clock"
+                          desc="Shows your local time in the chatbox."
                         />
-                        24-hour clock format
-                      </label>
-                    </div>
-                  )}
-
-                  {/* Session Timer — time since VRChat.exe launched. */}
-                  {featureModule === 'session' && (
-                    <div className="feat">
-                      <h3>⏱️ Session Timer</h3>
-                      {renderModuleHeader('session')}
-                      <p className="small muted mt">
-                        Shows how long you&apos;ve been in VR — e.g. <code>⏱️ in VR 2h 14m</code> —
-                        counted from when VRChat launched on this PC. The line hides itself while
-                        VRChat isn&apos;t running (a standalone Quest can&apos;t be detected from
-                        the PC).
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Custom Text — module + pinned text field. */}
-                  {featureModule === 'custom' && (
-                    <div className="feat">
-                      <h3>💭 Custom Text</h3>
-                      {renderModuleHeader('custom')}
-                      <p className="small muted mt">A free-form line you can pin in the chatbox.</p>
-                      <input
-                        className="mini-input mt"
-                        placeholder="Your custom text"
-                        value={settings.customText}
-                        onChange={(e) => persist({ ...settings, customText: e.target.value })}
-                      />
-                    </div>
-                  )}
-
-                  {featureModule === 'afk' && (
-                    <AfkPanel
-                      settings={settings}
-                      onPersist={persist}
-                      renderModuleHeader={renderModuleHeader}
-                    />
-                  )}
-
-                  {/* Timezones */}
-                  {featureModule === 'timezones' && (
-                    <div className="feat">
-                      <h3>🌍 Timezone Converter</h3>
-                      {renderModuleHeader('timezones')}
-                      <p className="small muted">
-                        Cycles regions every {settings.timezoneCycleSec}s.
-                      </p>
-                      {settings.timezones.map((z, i) => {
-                        // Pre-built option for the popular-zone dropdown. When the
-                        // saved zone matches one of the curated options, the
-                        // <select> shows that group→region; otherwise we fall
-                        // through to "Custom…" and the freeform input below is
-                        // shown so power users can paste any IANA name (e.g.
-                        // "America/Indiana/Indianapolis") that isn't in the list.
-                        const knownZones = COMMON_TIMEZONES.flatMap((g) =>
-                          g.zones.map((zz) => zz.zone),
-                        );
-                        const isKnown = knownZones.includes(z.zone);
-                        return (
-                          <div className="trip" key={i}>
-                            <input
-                              className="mini-input"
-                              placeholder="Label (e.g. EU)"
-                              value={z.label}
-                              onChange={(e) => {
-                                const tz = [...settings.timezones];
-                                const cur = tz[i];
-                                if (!cur) return;
-                                tz[i] = { ...cur, label: e.target.value };
-                                persist({ ...settings, timezones: tz });
-                              }}
+                        <FeatGrid>
+                          <FeatSection title="Format">
+                            <Check
+                              checked={settings.clock24h}
+                              onChange={(clock24h) => persist({ ...settings, clock24h })}
+                              label="24-hour clock"
+                              hint="e.g. 23:15 instead of 11:15 PM."
                             />
-                            <select
-                              className="mini-input mono"
-                              value={isKnown ? z.zone : '__custom'}
-                              onChange={(e) => {
-                                const tz = [...settings.timezones];
-                                const cur = tz[i];
-                                if (!cur) return;
-                                const newZone = e.target.value;
-                                if (newZone === '__custom') {
-                                  // Leave the existing zone string in place; the
-                                  // user will edit the freeform input below.
-                                  tz[i] = { ...cur, zone: cur.zone || 'UTC' };
-                                } else {
-                                  // Auto-fill the label from the picked option if
-                                  // the user hasn't already customized it.
-                                  const opt = COMMON_TIMEZONES.flatMap((g) => g.zones).find(
-                                    (zz) => zz.zone === newZone,
-                                  );
-                                  const label =
-                                    !cur.label || cur.label === cur.zone
-                                      ? (opt?.label ?? newZone)
-                                      : cur.label;
-                                  tz[i] = { ...cur, zone: newZone, label };
-                                }
-                                persist({ ...settings, timezones: tz });
-                              }}
-                              style={{ minWidth: 200 }}
-                            >
-                              {COMMON_TIMEZONES.map((group) => (
-                                <optgroup key={group.group} label={group.group}>
-                                  {group.zones.map((zz) => (
-                                    <option key={zz.zone} value={zz.zone}>
-                                      {zz.label}
-                                    </option>
-                                  ))}
-                                </optgroup>
-                              ))}
-                              <option value="__custom">— Custom IANA name —</option>
-                            </select>
-                            {!isKnown && (
+                          </FeatSection>
+                        </FeatGrid>
+                      </div>
+                    )}
+
+                    {/* Session Timer — time since VRChat.exe launched. */}
+                    {featureModule === 'session' && (
+                      <div className="feat">
+                        <FeatureHead
+                          id="session"
+                          title="Session Timer"
+                          desc={
+                            <>
+                              Shows how long you&apos;ve been in VR — e.g.{' '}
+                              <code>⏱️ in VR 2h 14m</code> — counted from when VRChat launched on
+                              this PC. Hidden while VRChat isn&apos;t running (a standalone Quest
+                              can&apos;t be detected).
+                            </>
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {/* Custom Text — module + pinned text field. */}
+                    {featureModule === 'custom' && (
+                      <div className="feat">
+                        <FeatureHead
+                          id="custom"
+                          title="Custom Text"
+                          desc="A free-form line you can keep in the chatbox."
+                        />
+                        <FeatGrid>
+                          <FeatSection title="Text">
+                            <Field label="Fills the {custom} token">
                               <input
-                                className="mini-input mono"
-                                placeholder="Asia/Tashkent"
-                                value={z.zone}
-                                style={{ width: 160 }}
-                                onChange={(e) => {
-                                  const tz = [...settings.timezones];
-                                  const cur = tz[i];
-                                  if (!cur) return;
-                                  tz[i] = { ...cur, zone: e.target.value };
-                                  persist({ ...settings, timezones: tz });
-                                }}
+                                placeholder="Your custom text"
+                                value={settings.customText}
+                                onChange={(e) =>
+                                  persist({ ...settings, customText: e.target.value })
+                                }
                               />
-                            )}
-                            <button
-                              className="btn ghost tiny"
-                              onClick={() =>
+                            </Field>
+                          </FeatSection>
+                        </FeatGrid>
+                      </div>
+                    )}
+
+                    {featureModule === 'afk' && (
+                      <AfkPanel settings={settings} onPersist={persist} />
+                    )}
+
+                    {/* Timezones */}
+                    {featureModule === 'timezones' && (
+                      <div className="feat">
+                        <FeatureHead
+                          id="timezones"
+                          title="Timezones"
+                          desc="Shows the time in other regions — one at a time — so friends abroad know what time it is for you."
+                        />
+                        <FeatGrid>
+                          <FeatSection title="Zones" wide>
+                            {settings.timezones.map((z, i) => {
+                              // Pre-built option for the popular-zone dropdown. When the
+                              // saved zone matches one of the curated options, the
+                              // <select> shows that group→region; otherwise we fall
+                              // through to "Custom…" and the freeform input below is
+                              // shown so power users can paste any IANA name (e.g.
+                              // "America/Indiana/Indianapolis") that isn't in the list.
+                              const knownZones = COMMON_TIMEZONES.flatMap((g) =>
+                                g.zones.map((zz) => zz.zone),
+                              );
+                              const isKnown = knownZones.includes(z.zone);
+                              return (
+                                <div className="trip" key={i}>
+                                  <input
+                                    className="mini-input"
+                                    placeholder="Label (e.g. EU)"
+                                    value={z.label}
+                                    onChange={(e) => {
+                                      const tz = [...settings.timezones];
+                                      const cur = tz[i];
+                                      if (!cur) return;
+                                      tz[i] = { ...cur, label: e.target.value };
+                                      persist({ ...settings, timezones: tz });
+                                    }}
+                                  />
+                                  <select
+                                    className="mini-input mono"
+                                    value={isKnown ? z.zone : '__custom'}
+                                    onChange={(e) => {
+                                      const tz = [...settings.timezones];
+                                      const cur = tz[i];
+                                      if (!cur) return;
+                                      const newZone = e.target.value;
+                                      if (newZone === '__custom') {
+                                        // Leave the existing zone string in place; the
+                                        // user will edit the freeform input below.
+                                        tz[i] = { ...cur, zone: cur.zone || 'UTC' };
+                                      } else {
+                                        // Auto-fill the label from the picked option if
+                                        // the user hasn't already customized it.
+                                        const opt = COMMON_TIMEZONES.flatMap((g) => g.zones).find(
+                                          (zz) => zz.zone === newZone,
+                                        );
+                                        const label =
+                                          !cur.label || cur.label === cur.zone
+                                            ? (opt?.label ?? newZone)
+                                            : cur.label;
+                                        tz[i] = { ...cur, zone: newZone, label };
+                                      }
+                                      persist({ ...settings, timezones: tz });
+                                    }}
+                                    style={{ minWidth: 200 }}
+                                  >
+                                    {COMMON_TIMEZONES.map((group) => (
+                                      <optgroup key={group.group} label={group.group}>
+                                        {group.zones.map((zz) => (
+                                          <option key={zz.zone} value={zz.zone}>
+                                            {zz.label}
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    ))}
+                                    <option value="__custom">— Custom IANA name —</option>
+                                  </select>
+                                  {!isKnown && (
+                                    <input
+                                      className="mini-input mono"
+                                      placeholder="Asia/Tashkent"
+                                      value={z.zone}
+                                      style={{ width: 160 }}
+                                      onChange={(e) => {
+                                        const tz = [...settings.timezones];
+                                        const cur = tz[i];
+                                        if (!cur) return;
+                                        tz[i] = { ...cur, zone: e.target.value };
+                                        persist({ ...settings, timezones: tz });
+                                      }}
+                                    />
+                                  )}
+                                  <button
+                                    className="btn ghost tiny"
+                                    onClick={() =>
+                                      persist({
+                                        ...settings,
+                                        timezones: settings.timezones.filter((_, j) => j !== i),
+                                      })
+                                    }
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                              );
+                            })}
+                            <div className="row">
+                              <button
+                                className="btn ghost tiny"
+                                onClick={() =>
+                                  persist({
+                                    ...settings,
+                                    timezones: [
+                                      ...settings.timezones,
+                                      { zone: 'America/New_York', label: 'US East' },
+                                    ],
+                                  })
+                                }
+                              >
+                                + Add zone
+                              </button>
+                            </div>
+                            <label className="inline-num">
+                              Switch zone every
+                              <input
+                                type="number"
+                                min={2}
+                                value={settings.timezoneCycleSec}
+                                onChange={(e) =>
+                                  persist({ ...settings, timezoneCycleSec: Number(e.target.value) })
+                                }
+                              />
+                              s
+                            </label>
+                          </FeatSection>
+                        </FeatGrid>
+                      </div>
+                    )}
+
+                    {/* Speech-to-Text */}
+                    {featureModule === 'stt' && (
+                      <div className="feat">
+                        <FeatureHead
+                          id="stt"
+                          title="Speech-to-Text"
+                          desc="Dictate messages with your voice — press the mic next to Send on the Control tab. The first use may ask for microphone permission."
+                        />
+                        <FeatGrid>
+                          <FeatSection title="Dictation">
+                            <Check
+                              checked={!!settings.featureToggles?.autoSendDictation}
+                              onChange={(autoSendDictation) =>
                                 persist({
                                   ...settings,
-                                  timezones: settings.timezones.filter((_, j) => j !== i),
+                                  featureToggles: { ...settings.featureToggles, autoSendDictation },
                                 })
                               }
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        );
-                      })}
-                      <button
-                        className="btn ghost tiny"
-                        onClick={() =>
-                          persist({
-                            ...settings,
-                            timezones: [
-                              ...settings.timezones,
-                              { zone: 'America/New_York', label: 'US East' },
-                            ],
-                          })
-                        }
-                      >
-                        + Add zone
-                      </button>
-                      <label className="interval mt">
-                        Cycle every
-                        <input
-                          type="number"
-                          min={2}
-                          value={settings.timezoneCycleSec}
-                          onChange={(e) =>
-                            persist({ ...settings, timezoneCycleSec: Number(e.target.value) })
-                          }
-                        />
-                        s
-                      </label>
-                    </div>
-                  )}
-
-                  {/* Speech-to-Text */}
-                  {featureModule === 'stt' && (
-                    <div className="feat">
-                      <h3>🎙️ Speech-to-Text</h3>
-                      <p className="small muted">
-                        Dictate messages with your voice. Click the 🎙️ next to "Send" to start
-                        dictation. First use may prompt for microphone permission.
-                      </p>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={!!settings.featureToggles?.autoSendDictation}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              featureToggles: {
-                                ...settings.featureToggles,
-                                autoSendDictation: e.target.checked,
-                              },
-                            })
-                          }
-                        />
-                        Auto-send each recognized phrase (skip the textarea)
-                      </label>
-
-                      {/* Diagnostic strip — shows the state of the recognizer and
-                    the LAST phrase the recognizer surfaced. Without this it
-                    was impossible to tell whether the mic was working or
-                    not unless you happened to be on the Control tab when
-                    the recognized text was inserted. */}
-                      <div className="stt-diag mt">
-                        <div className="row">
-                          <span className="small muted">Recognizer state:</span>
-                          <span className={`stt-pill ${sttState}`}>{sttState}</span>
-                          {sttError && <span className="stt-err small">{sttError}</span>}
-                        </div>
-                        <div className="row mt">
-                          <span className="small muted">Last heard:</span>
-                          <span className="stt-heard">
-                            {lastDictated ? (
-                              `"${lastDictated}"`
-                            ) : (
-                              <em className="muted">
-                                (nothing yet — speak after starting dictation)
-                              </em>
-                            )}
-                          </span>
-                        </div>
-                        {!settings.featureToggles?.autoSendDictation && (
-                          <p className="small muted mt">
-                            💡 With auto-send off, recognized phrases land in the
-                            <b> manual message textarea</b> on the Control tab. Click 🎙️ next to
-                            Send there to start/stop dictation and watch the textarea fill up live.
-                          </p>
-                        )}
+                              label="Auto-send each recognized phrase"
+                              hint="Skips the message box on the Control tab."
+                            />
+                            <div className="stt-diag">
+                              <div className="row">
+                                <span className="small muted">Recognizer state:</span>
+                                <span className={`stt-pill ${sttState}`}>{sttState}</span>
+                                {sttError && <span className="stt-err small">{sttError}</span>}
+                              </div>
+                              <div className="row mt">
+                                <span className="small muted">Last heard:</span>
+                                <span className="stt-heard">
+                                  {lastDictated ? (
+                                    `"${lastDictated}"`
+                                  ) : (
+                                    <em className="muted">
+                                      (nothing yet — speak after starting dictation)
+                                    </em>
+                                  )}
+                                </span>
+                              </div>
+                              {!settings.featureToggles?.autoSendDictation && (
+                                <p className="small muted mt">
+                                  💡 With auto-send off, recognized phrases land in the
+                                  <b> manual message textarea</b> on the Control tab. Click 🎙️ next
+                                  to Send there to start/stop dictation and watch the textarea fill
+                                  up live.
+                                </p>
+                              )}
+                            </div>
+                          </FeatSection>
+                          <WhisperPanel settings={settings} onPersist={persist} flash={flash} />
+                        </FeatGrid>
                       </div>
-                      <WhisperPanel settings={settings} onPersist={persist} flash={flash} />
-                    </div>
-                  )}
+                    )}
 
-                  {/* PC Components (combined CPU/GPU/RAM/VRAM) */}
-                  {featureModule === 'pc' && (
-                    <div className="feat">
-                      <h3>🖥️ PC Components</h3>
-                      {renderModuleHeader('pc')}
-                      <p className="small muted">
-                        Turn the switch above on to show this line in the chatbox, then pick which
-                        parts to include.
-                      </p>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={settings.pcComponents.showNames}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              pcComponents: {
-                                ...settings.pcComponents,
-                                showNames: e.target.checked,
-                              },
-                            })
-                          }
+                    {/* PC Components (combined CPU/GPU/RAM/VRAM) */}
+                    {featureModule === 'pc' && (
+                      <div className="feat">
+                        <FeatureHead
+                          id="pc"
+                          title="PC Components"
+                          desc="Shows how hard your CPU, GPU and memory are working in the chatbox. Pick which parts to include."
                         />
-                        Show hardware model names (e.g. "RTX 5060 Ti")
-                      </label>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={settings.pcComponents.showCpu}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              pcComponents: { ...settings.pcComponents, showCpu: e.target.checked },
-                            })
-                          }
+                        <FeatGrid>
+                          <FeatSection title="Parts">
+                            <Check
+                              checked={settings.pcComponents.showCpu}
+                              onChange={(v) =>
+                                persist({
+                                  ...settings,
+                                  pcComponents: { ...settings.pcComponents, showCpu: v },
+                                })
+                              }
+                              label="CPU"
+                            />
+                            <Check
+                              checked={settings.pcComponents.showGpu}
+                              onChange={(v) =>
+                                persist({
+                                  ...settings,
+                                  pcComponents: { ...settings.pcComponents, showGpu: v },
+                                })
+                              }
+                              label="GPU"
+                            />
+                            <Check
+                              checked={settings.pcComponents.showRam}
+                              onChange={(v) =>
+                                persist({
+                                  ...settings,
+                                  pcComponents: { ...settings.pcComponents, showRam: v },
+                                })
+                              }
+                              label="RAM"
+                            />
+                            <Check
+                              checked={settings.pcComponents.showVram}
+                              onChange={(v) =>
+                                persist({
+                                  ...settings,
+                                  pcComponents: { ...settings.pcComponents, showVram: v },
+                                })
+                              }
+                              label="VRAM"
+                            />
+                          </FeatSection>
+                          <FeatSection title="Names">
+                            <Check
+                              checked={settings.pcComponents.showNames}
+                              onChange={(v) =>
+                                persist({
+                                  ...settings,
+                                  pcComponents: { ...settings.pcComponents, showNames: v },
+                                })
+                              }
+                              label="Show hardware model names"
+                              hint='e.g. "RTX 5060 Ti"'
+                            />
+                          </FeatSection>
+                        </FeatGrid>
+                      </div>
+                    )}
+
+                    {/* Network — purely a chatbox-line module. */}
+                    {featureModule === 'network' && (
+                      <div className="feat">
+                        <FeatureHead
+                          id="network"
+                          title="Network"
+                          desc="Shows your current download and upload speed in the chatbox, from the OS network counters."
                         />
-                        Show CPU
-                      </label>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={settings.pcComponents.showGpu}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              pcComponents: { ...settings.pcComponents, showGpu: e.target.checked },
-                            })
-                          }
-                        />
-                        Show GPU
-                      </label>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={settings.pcComponents.showRam}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              pcComponents: { ...settings.pcComponents, showRam: e.target.checked },
-                            })
-                          }
-                        />
-                        Show RAM
-                      </label>
-                      <label className="chk">
-                        <input
-                          type="checkbox"
-                          checked={settings.pcComponents.showVram}
-                          onChange={(e) =>
-                            persist({
-                              ...settings,
-                              pcComponents: {
-                                ...settings.pcComponents,
-                                showVram: e.target.checked,
-                              },
-                            })
-                          }
-                        />
-                        Show VRAM
-                      </label>
-                    </div>
-                  )}
+                      </div>
+                    )}
 
-                  {/* Network — purely a chatbox-line module. */}
-                  {featureModule === 'network' && (
-                    <div className="feat">
-                      <h3>🌐 Network</h3>
-                      {renderModuleHeader('network')}
-                      <p className="small muted">
-                        Streams your current download / upload rate to the chatbox using the OS
-                        network counters.
-                      </p>
-                    </div>
-                  )}
+                    {/* AI Personality Mode — preset identity packs */}
+                    {featureModule === 'persona' && (
+                      <PersonaPanel settings={settings} onPersist={persist} flash={flash} />
+                    )}
 
-                  {/* AI Personality Mode — preset identity packs */}
-                  {featureModule === 'persona' && (
-                    <PersonaPanel settings={settings} onPersist={persist} flash={flash} />
-                  )}
+                    {/* ---- VRCOSC-ported features ---- */}
+                    {featureModule === 'weather' && (
+                      <WeatherPanel settings={settings} onPersist={persist} flash={flash} />
+                    )}
+                    {featureModule === 'voice' && (
+                      <VoiceCommandsPanel settings={settings} onPersist={persist} />
+                    )}
+                    {featureModule === 'clips' && (
+                      <ClipsPanel settings={settings} onPersist={persist} />
+                    )}
+                    {featureModule === 'battery' && (
+                      <BatteryPanel settings={settings} onPersist={persist} />
+                    )}
 
-                  {/* ---- VRCOSC-ported features ---- */}
-                  {featureModule === 'weather' && (
-                    <WeatherPanel settings={settings} onPersist={persist} flash={flash} />
-                  )}
-                  {featureModule === 'voice' && (
-                    <VoiceCommandsPanel settings={settings} onPersist={persist} />
-                  )}
-                  {featureModule === 'clips' && (
-                    <ClipsPanel settings={settings} onPersist={persist} />
-                  )}
-                  {featureModule === 'battery' && (
-                    <BatteryPanel settings={settings} onPersist={persist} />
-                  )}
+                    {featureModule === 'vrnotify' && (
+                      <VrNotifyPanel settings={settings} onPersist={persist} />
+                    )}
 
-                  {featureModule === 'vrnotify' && (
-                    <VrNotifyPanel settings={settings} onPersist={persist} />
-                  )}
+                    {featureModule === 'vroverlay' && (
+                      <VrOverlayPanel settings={settings} onPersist={persist} />
+                    )}
 
-                  {featureModule === 'vroverlay' && (
-                    <VrOverlayPanel settings={settings} onPersist={persist} />
-                  )}
+                    {featureModule === 'discord' && (
+                      <DiscordPanel settings={settings} onPersist={persist} />
+                    )}
 
-                  {featureModule === 'discord' && (
-                    <DiscordPanel settings={settings} onPersist={persist} />
-                  )}
+                    {featureModule === 'recap' && (
+                      <SessionRecapPanel settings={settings} onPersist={persist} />
+                    )}
 
-                  {featureModule === 'recap' && (
-                    <SessionRecapPanel settings={settings} onPersist={persist} />
-                  )}
-
-                  {featureModule === 'friends' && (
-                    <FriendAlertsPanel settings={settings} onPersist={persist} />
-                  )}
+                    {featureModule === 'friends' && (
+                      <FriendAlertsPanel settings={settings} onPersist={persist} />
+                    )}
+                  </div>
                 </div>
-              </div>
+              </ModuleControlsContext.Provider>
             )}
 
             {tab === 'connection' && (
