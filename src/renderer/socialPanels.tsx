@@ -64,7 +64,6 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
   const onList = new Set(cfg.names.map((n) => n.toLowerCase()));
   const suggestions = (sessions.current?.people ?? [])
     .filter((p) => !onList.has(p.toLowerCase()))
-    .slice(-30)
     .reverse();
 
   const [result, setResult] = useState('');
@@ -111,8 +110,10 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
           </Field>
           {cfg.enabled && suggestions.length > 0 && (
             <div>
-              <div className="small muted">People in your session — click to add:</div>
-              <div className="row" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+              <div className="small muted">
+                People in your session ({suggestions.length}) — click to add:
+              </div>
+              <div className="fa-suggest">
                 {suggestions.map((p) => (
                   <button
                     key={p}

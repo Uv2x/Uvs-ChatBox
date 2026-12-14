@@ -1428,6 +1428,22 @@ input[type='checkbox']:disabled {
   margin-left: auto;
 }
 
+/* ---- Friend Alerts: session names, scrollable ---- */
+.fa-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  max-height: 184px;
+  margin-top: 8px;
+  padding: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-m);
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
 /* ---- Movement Sounds ---- */
 .ms-list {
   display: flex;

@@ -13,6 +13,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.7',
+    date: '2026-12-14',
+    changes: [
+      '👋 Friend Alerts: the people from your session now sit in a scrollable box, and the list shows everyone you met, not just the last 30.',
+    ],
+  },
+  {
     version: '1.1.6',
     date: '2026-12-14',
     changes: [
