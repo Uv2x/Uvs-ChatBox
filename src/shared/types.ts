@@ -354,6 +354,11 @@ export interface AppSettings {
     onLeave: boolean;
   };
 
+  /** Movement sounds: VRChat's movement parameters (velocity, grounded,
+   *  seated, upright) arrive over OSC; walking / running loop a sound while
+   *  they last, the rest play once. Files live in userData/motion-sounds. */
+  motionSounds?: MotionSoundsConfig;
+
   /** Last app version whose "What's new" the user has seen (see
    *  shared/changelog.ts). */
   lastSeenVersion?: string;
@@ -654,9 +659,61 @@ export const IPC = {
   SESSIONS_CLEAR: 'sessions:clear',
   SESSIONS_UPDATED: 'sessions:updated', // pushed to renderer
   FRIEND_ALERT_TEST: 'friends:alertTest',
+  // ---- Movement sounds ----
+  MOTION_EVENT: 'motion:event', // pushed to renderer
+  MOTION_GET_STATE: 'motion:getState',
+  MOTION_PICK_SOUND: 'motion:pickSound',
+  MOTION_SOUND_DATA: 'motion:soundData',
   // ---- "What's new" after an update ----
   APP_VERSION: 'app:version',
 } as const;
+
+// ---- Movement sounds ----
+/** Built-in movements. walk / run loop while they last; the rest play once. */
+export type MotionKind = 'walk' | 'run' | 'jump' | 'land' | 'sit' | 'crouch';
+export type MotionMove = 'still' | 'walk' | 'run';
+
+/** A sound file the user picked, copied into userData/motion-sounds. */
+export interface MotionSound {
+  /** Stored file name (generated, e.g. 3f9c….mp3). */
+  file: string;
+  /** Original file name, for display. */
+  name: string;
+  /** 0..1, multiplied by the master volume. */
+  volume: number;
+}
+
+export interface MotionSoundsConfig {
+  enabled: boolean;
+  /** Master volume, 0..1. */
+  volume: number;
+  /** Audio output deviceId; '' = Windows default. */
+  outputDeviceId: string;
+  /** Label of that device, to find it again if its id changes. */
+  outputLabel?: string;
+  /** Horizontal speed (m/s) at or above which you count as running. */
+  runSpeed: number;
+  sounds: Partial<Record<MotionKind, MotionSound>>;
+  /** The avatar's own parameters: play when one turns on (true / non-zero). */
+  custom: { param: string; sound?: MotionSound }[];
+}
+
+/** Live movement, as read from VRChat. */
+export interface MotionLive {
+  /** Any movement parameter heard since VRChat (or the avatar) started. */
+  heard: boolean;
+  /** Horizontal speed, m/s. */
+  speed: number;
+  move: MotionMove;
+  grounded: boolean;
+  seated: boolean;
+  crouched: boolean;
+}
+
+export type MotionPush =
+  | { type: 'move'; move: MotionMove }
+  | { type: 'once'; id: string }
+  | { type: 'state'; state: MotionLive };
 
 export type SttPushEvent =
   | { event: 'ready'; language?: string }

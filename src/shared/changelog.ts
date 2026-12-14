@@ -13,6 +13,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.6',
+    date: '2026-12-14',
+    changes: [
+      "👣 Movement Sounds: pick a sound for walking, running, jumping, landing, sitting and crouching — or for your avatar's own toggles — and it plays as you move in VRChat. Play it in your headphones, or through a virtual audio cable so others hear it too (Features → Movement Sounds).",
+    ],
+  },
+  {
     version: '1.1.5',
     date: '2026-12-13',
     changes: [

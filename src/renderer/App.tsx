@@ -37,6 +37,8 @@ import { HealthPanel } from './healthPanel';
 import { UpdateBanner } from './updateBanner';
 import { BatteryPanel, VrNotifyPanel, VrOverlayPanel, DiscordPanel } from './vrcoscPanels2';
 import { FriendAlertsPanel, SessionRecapPanel } from './socialPanels';
+import { MotionSoundsPanel } from './motionPanel';
+import { useMotionSounds } from './motionSounds';
 import { NavIcon, FeatureIcon } from './icons';
 import {
   Bookmark,
@@ -289,6 +291,9 @@ export function App() {
     setSettings(next);
     await window.chatbox.saveSettings(next);
   }, []);
+
+  // Movement sounds play app-wide (any tab, or hidden in the tray).
+  useMotionSounds(settings?.motionSounds);
 
   /** Explicit "Save settings" action. Settings already auto-save on every
    *  change, but the button gives an obvious confirmation + a way to force
@@ -1380,6 +1385,10 @@ export function App() {
 
                     {featureModule === 'friends' && (
                       <FriendAlertsPanel settings={settings} onPersist={persist} />
+                    )}
+
+                    {featureModule === 'motion' && (
+                      <MotionSoundsPanel settings={settings} onPersist={persist} />
                     )}
                   </div>
                 </div>

@@ -25,6 +25,8 @@ import type {
   MediaInfo,
   AfkState,
   SessionRecap,
+  MotionLive,
+  MotionPush,
 } from '../shared/types';
 
 const sub = <T>(channel: string, cb: (payload: T) => void): (() => void) => {
@@ -99,6 +101,14 @@ const api = {
   sessionsClear: (): Promise<boolean> => ipcRenderer.invoke(IPC.SESSIONS_CLEAR),
   onSessionsUpdated: (cb: () => void) => sub<void>(IPC.SESSIONS_UPDATED, () => cb()),
   friendAlertTest: (): Promise<boolean> => ipcRenderer.invoke(IPC.FRIEND_ALERT_TEST),
+  // ---- Movement sounds ----
+  motionGetState: (): Promise<MotionLive> => ipcRenderer.invoke(IPC.MOTION_GET_STATE),
+  /** Open a file picker; the chosen sound is copied into the app's folder. */
+  motionPickSound: (): Promise<{ file: string; name: string } | { error: string } | null> =>
+    ipcRenderer.invoke(IPC.MOTION_PICK_SOUND),
+  motionSoundData: (file: string): Promise<Uint8Array> =>
+    ipcRenderer.invoke(IPC.MOTION_SOUND_DATA, file),
+  onMotion: (cb: (e: MotionPush) => void) => sub<MotionPush>(IPC.MOTION_EVENT, cb),
   // ---- "What's new" ----
   appVersion: (): Promise<string> => ipcRenderer.invoke(IPC.APP_VERSION),
 

@@ -22,6 +22,7 @@ export const FEATURE_MODULES: ReadonlyArray<FeatureMeta> = [
   { id: 'weather', label: 'Weather', icon: '🌤️' },
   { id: 'voice', label: 'Voice Commands', icon: '🗣️' },
   { id: 'clips', label: 'ChatBox Clips', icon: '🎬' },
+  { id: 'motion', label: 'Movement Sounds', icon: '👣' },
   { id: 'battery', label: 'Battery', icon: '🔋' },
   { id: 'session', label: 'Session Timer', icon: '⏱️' },
   { id: 'recap', label: 'Session Recap', icon: '📊' },

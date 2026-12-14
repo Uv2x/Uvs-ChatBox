@@ -15,6 +15,7 @@ import {
 import path from 'path';
 import { promises as fsp, readFileSync } from 'fs';
 import { execFile } from 'child_process';
+import { randomUUID } from 'crypto';
 import log from 'electron-log';
 import type { ZodSchema } from 'zod';
 import type { AppUpdater, ProgressInfo, UpdateInfo } from 'electron-updater';
@@ -36,6 +37,7 @@ import { VrchatProcessWatcher } from './vrchatWatch';
 import { VRNotifier } from './vrNotify';
 import { SessionRecorder, SessionHistory, recapNotifyText } from './sessionRecap';
 import { FriendAlerter } from './friendAlerts';
+import { MotionDetector } from './motion';
 import { OverlayService, type OverlayButton } from './overlay';
 import { DiscordPresence, fillDiscordTemplate } from './discord';
 import { runSystemCheck } from './health';
@@ -55,6 +57,9 @@ import type {
   AppState,
   ConnStatus,
   UpdateStatus,
+  MotionLive,
+  MotionMove,
+  MotionPush,
 } from '../shared/types';
 import {
   AppSettingsSchema,
@@ -125,6 +130,29 @@ const friendAlerts = new FriendAlerter({
   config: () => store.get().friendAlerts,
   send: (text) => void alertUser(text),
 });
+// Movement sounds: VRChat movement parameters -> walk/run/jump… events that
+// the renderer turns into sounds (it owns audio output + device choice).
+const motion = new MotionDetector(() => store.get().motionSounds);
+const motionDir = (): string => path.join(app.getPath('userData'), 'motion-sounds');
+const MOTION_EXTS = ['mp3', 'wav', 'ogg', 'flac', 'm4a'];
+const MOTION_MAX_BYTES = 15 * 1024 * 1024;
+const MOTION_FILE_RE = /^[a-f0-9-]{36}\.(mp3|wav|ogg|flac|m4a)$/;
+
+/** Delete sound files no setting points at any more (replaced or removed). */
+async function pruneMotionSounds(s: AppSettings): Promise<void> {
+  const ms = s.motionSounds;
+  const keep = new Set<string>();
+  for (const snd of Object.values(ms?.sounds ?? {})) if (snd?.file) keep.add(snd.file);
+  for (const c of ms?.custom ?? []) if (c.sound?.file) keep.add(c.sound.file);
+  try {
+    for (const name of await fsp.readdir(motionDir())) {
+      if (MOTION_FILE_RE.test(name) && !keep.has(name))
+        await fsp.unlink(path.join(motionDir(), name));
+    }
+  } catch {
+    /* folder not created yet */
+  }
+}
 // SteamVR dashboard control overlay. `native/` holds the C# sources — in a
 // packaged build they're shipped via electron-builder extraResources.
 const overlay = new OverlayService(() =>
@@ -619,6 +647,11 @@ function steamVrRunning(): Promise<boolean> {
 /** Tell the player something: a toast in the headset when they're playing
  *  in VR with SteamVR up, otherwise a Windows notification. `desktopToo`
  *  also leaves a Windows notification (kept in the notification centre). */
+/** Movement event -> renderer (which plays the sound). */
+function sendMotion(p: MotionPush): void {
+  if (win && !win.isDestroyed()) win.webContents.send(IPC.MOTION_EVENT, p);
+}
+
 async function alertUser(
   text: string,
   opts: { title?: string; desktopToo?: boolean } = {},
@@ -1755,6 +1788,33 @@ function registerIpc(): void {
     await sessionHistory.clear();
     return true;
   });
+  // ---- Movement sounds ----
+  safeHandle(IPC.MOTION_GET_STATE, null, () => motion.getState());
+  // Pick a sound file and copy it into userData/motion-sounds under a random
+  // name, so the setting never points at a file the user later moves.
+  safeHandle(IPC.MOTION_PICK_SOUND, null, async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win ?? undefined!, {
+      title: 'Choose a sound',
+      properties: ['openFile'],
+      filters: [{ name: 'Sound', extensions: MOTION_EXTS }],
+    });
+    const src = filePaths[0];
+    if (canceled || !src) return null;
+    const ext = path.extname(src).slice(1).toLowerCase();
+    if (!MOTION_EXTS.includes(ext)) return { error: 'Pick an MP3, WAV, OGG, FLAC or M4A file.' };
+    const st = await fsp.stat(src);
+    if (st.size > MOTION_MAX_BYTES)
+      return { error: 'That file is over 15 MB. Pick a shorter sound.' };
+    await fsp.mkdir(motionDir(), { recursive: true });
+    const file = `${randomUUID()}.${ext}`;
+    await fsp.copyFile(src, path.join(motionDir(), file));
+    return { file, name: path.basename(src) };
+  });
+  safeHandle(IPC.MOTION_SOUND_DATA, IdSchema, async (file) => {
+    if (!MOTION_FILE_RE.test(file)) throw new Error('bad sound file name');
+    return fsp.readFile(path.join(motionDir(), file));
+  });
+
   safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
     await alertUser('👋 Test: a friend joined your instance');
     return true;
@@ -2083,12 +2143,19 @@ function wireEventSources(): void {
   vrchatWatch.on('stopped', (startedAt: number | null) => {
     afkDet.resetVrchat();
     osc.resetAudio();
+    motion.reset();
     void finishSession(startedAt);
     vrchatVrMode = null;
   });
 
+  // Movement sounds: forward detector events to the renderer's player.
+  motion.on('move', (move: MotionMove) => sendMotion({ type: 'move', move }));
+  motion.on('once', (id: string) => sendMotion({ type: 'once', id }));
+  motion.on('state', (state: MotionLive) => sendMotion({ type: 'state', state }));
+
   // Live OSC parameter monitor (spec §12).
   osc.on('monitor', (m: { address: string; value: string; at: number }) => {
+    if (store.get().motionSounds?.enabled) motion.feed(m.address, m.value);
     conn.monitor = [m, ...conn.monitor].slice(0, 20);
     win?.webContents.send(IPC.CONN_UPDATE, conn);
   });
@@ -2194,6 +2261,7 @@ app.whenReady().then(async () => {
   });
 
   const settings = await store.load();
+  void pruneMotionSounds(settings);
 
   // Initialize Phase 1 engine pieces now that settings exist.
   safety = new SafetyGuard(settings.safety);
@@ -2401,6 +2469,7 @@ app.on('window-all-closed', () => {
   autoResponder?.stop();
   vrchatWatch.stop();
   friendAlerts.dispose();
+  motion.dispose();
   if (sessionSongTimer) clearInterval(sessionSongTimer);
   overlay.stop();
   batterySvc.dispose();

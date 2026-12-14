@@ -286,6 +286,15 @@ const DEFAULTS: AppSettings = {
   },
   // Headset/desktop alert when someone on the list joins your instance.
   friendAlerts: { enabled: false, names: [] as string[], onLeave: false },
+  // Sounds for walking, running, jumping… read from VRChat over OSC.
+  motionSounds: {
+    enabled: false,
+    volume: 0.8,
+    outputDeviceId: '',
+    runSpeed: 3,
+    sounds: {},
+    custom: [] as { param: string }[],
+  },
   // Per-session summary (time, worlds, people, songs) + local history.
   sessionRecap: { enabled: false, notify: true },
   // Anthropic / Claude AI client. OFF by default — costs money. User
@@ -616,6 +625,17 @@ export class SettingsStore {
       friendAlerts: {
         ...(base.friendAlerts ?? { enabled: false, names: [], onLeave: false }),
         ...(over.friendAlerts || {}),
+      },
+      motionSounds: {
+        ...(base.motionSounds ?? {
+          enabled: false,
+          volume: 0.8,
+          outputDeviceId: '',
+          runSpeed: 3,
+          sounds: {},
+          custom: [],
+        }),
+        ...(over.motionSounds || {}),
       },
       sessionRecap: {
         ...(base.sessionRecap ?? { enabled: false, notify: true }),
