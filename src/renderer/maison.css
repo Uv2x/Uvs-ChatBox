@@ -1,0 +1,2078 @@
+/* ============================================================
+   MAISON — direction 2 of the Noir design pass (Claude Design
+   hand-off "Noir redesign V2 · Maison", Dec 2026).
+   Loaded after luxe.css. Everything below is scoped to
+   :root[data-theme='maison'] (set by useAppearance), so the other
+   15 themes are untouched — except section 0, which only hides the
+   Maison-only markup (dial, in-card Start button, avatar).
+   Colours come from the Maison entry in themes.ts.
+   ============================================================ */
+
+/* ---- 0. outside Maison the italic title word stays plain ---- */
+.page-title em {
+  font-style: inherit;
+  color: inherit;
+}
+
+/* ---- 1. tokens ---- */
+:root[data-theme='maison'] {
+  color-scheme: dark;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+  --radius-s: 10px;
+  --radius-m: 14px;
+  --radius-l: 18px;
+  --ring: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.45);
+  --lx-elev:
+    inset 0 1px 0 rgb(255 240 210 / 0.055), inset 0 0 0 1px rgb(255 240 210 / 0.03),
+    0 1px 2px rgb(0 0 0 / 0.45), 0 22px 44px -24px rgb(0 0 0 / 0.85);
+  --lx-elev-2:
+    inset 0 1px 0 rgb(255 240 210 / 0.07), inset 0 0 0 1px rgb(255 240 210 / 0.045),
+    0 2px 8px rgb(0 0 0 / 0.45), 0 36px 90px -30px rgb(0 0 0 / 0.9);
+  --accent-soft: color-mix(in oklab, var(--accent) 13%, transparent);
+  --line-soft: color-mix(in oklab, var(--line) 72%, transparent);
+  --hover: rgb(255 240 210 / 0.05);
+  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --dur: 240ms;
+  --dur-slow: 1100ms;
+  --gold-metal: linear-gradient(180deg, #f3e3ba 0%, #dcc08a 30%, #be9b5f 62%, #d8bb82 100%);
+  --mz-card: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--panel), #fff 1.6%),
+    var(--panel) 60%
+  );
+  --mz-raised: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--panel-2), #fff 5%),
+    var(--panel-2)
+  );
+  --mz-hair: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--accent) 55%, transparent),
+    transparent
+  );
+}
+:root[data-theme='maison'] body {
+  letter-spacing: 0.003em;
+}
+
+/* ---- 2. film grain (replaces the scanline layer) ---- */
+:root[data-theme='maison'] body::before {
+  background: url('./assets/grain.png') 0 0 / 160px 160px repeat;
+  opacity: 0.06;
+  mix-blend-mode: overlay;
+}
+
+/* ---- 3. sidebar ---- */
+:root[data-theme='maison'] .sidebar {
+  background: linear-gradient(180deg, rgb(255 240 210 / 0.018), transparent 40%), var(--bg-2);
+}
+:root[data-theme='maison'] .sb-brand h1 {
+  font-style: italic;
+  font-size: var(--brand-size, 21px);
+}
+:root[data-theme='maison'] .sb-item {
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    padding var(--dur) var(--ease);
+}
+@media (min-width: 861px) {
+  :root[data-theme='maison'] .sb-item:hover:not(.on):not(:disabled) {
+    padding-left: 15px;
+  }
+}
+/* active item: a small gold lozenge instead of a bar */
+:root[data-theme='maison'] .sb-item.on::before {
+  left: -9px;
+  top: 50%;
+  bottom: auto;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: var(--gold-metal);
+}
+@media (max-width: 860px) {
+  :root[data-theme='maison'] .sb-item.on::before {
+    left: -7px;
+  }
+}
+
+/* ---- 4. top bar ---- */
+:root[data-theme='maison'] .page-title {
+  font-size: 31px;
+}
+:root[data-theme='maison'] .page-title em {
+  font-style: italic;
+  color: var(--accent-2);
+}
+:root[data-theme='maison'] .live-badge.on .dot {
+  animation: mz-breathe 2.6s ease-in-out infinite;
+}
+:root[data-theme='maison'] .hud-eyebrow,
+:root[data-theme='maison'] .tele-title,
+:root[data-theme='maison'] .mini-h,
+:root[data-theme='maison'] .ctl-h {
+  letter-spacing: 0.2em;
+}
+
+/* ---- 5. cards: a faint top-lit gradient, the hero gets a gold hairline ---- */
+:root[data-theme='maison'] .panel,
+:root[data-theme='maison'] .grid > .panel:first-child,
+:root[data-theme='maison'] .features-shell .feat,
+:root[data-theme='maison'] .panel > .feat,
+:root[data-theme='maison'] .feat.st-card {
+  background: var(--mz-card);
+}
+/* Feature pages and the Status page draw their own cards; keep the canvas clear. */
+:root[data-theme='maison'] .grid > .panel:has(> .features-shell),
+:root[data-theme='maison'] .grid > .panel:has(> .status-page),
+:root[data-theme='maison'] .grid > .panel:has(> .feat) {
+  background: transparent;
+}
+:root[data-theme='maison'] .features-shell .feat,
+:root[data-theme='maison'] .panel > .feat {
+  position: relative;
+}
+:root[data-theme='maison'] .features-shell .feat::before,
+:root[data-theme='maison'] .panel > .feat::before {
+  content: '';
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: var(--mz-hair);
+}
+
+/* ---- 6. Control: the watch-dial hero, two cards on the left, one
+   column on the right (markup from LobbyHud lux + ControlPanel lux) ---- */
+:root[data-theme='maison'] .hud-maison {
+  position: relative;
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 24px;
+  row-gap: 14px;
+  padding: 20px 22px;
+  border-radius: var(--radius-l);
+  background: var(--mz-card);
+}
+:root[data-theme='maison'] .hud-maison::before {
+  content: '';
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: var(--mz-hair);
+}
+:root[data-theme='maison'] .hud-dial {
+  position: relative;
+  width: 168px;
+  height: 168px;
+}
+:root[data-theme='maison'] .hud-dial svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+:root[data-theme='maison'] .hud-dial-rim {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+}
+:root[data-theme='maison'] .hud-dial-face {
+  fill: var(--bg-2);
+  stroke: var(--line-soft);
+  stroke-width: 1;
+}
+:root[data-theme='maison'] .hud-dial-minor {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+:root[data-theme='maison'] .hud-dial-major {
+  fill: none;
+  stroke: url(#hud-gold);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+:root[data-theme='maison'] .hud-dial-hand path {
+  stroke: var(--accent);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+:root[data-theme='maison'] .hud-dial-hand circle {
+  fill: url(#hud-gold);
+}
+:root[data-theme='maison'] .hud-dial-spin,
+:root[data-theme='maison'] .hud-dial-hand {
+  transform-box: view-box;
+  transform-origin: 84px 84px;
+}
+:root[data-theme='maison'] .hud-dial-spin {
+  animation: mz-dial-spin 120s linear infinite paused;
+}
+:root[data-theme='maison'] .hud-dial-hand {
+  animation: mz-dial-tick 60s steps(60) infinite paused;
+  opacity: 0.35;
+  transition: opacity 600ms var(--ease);
+}
+:root[data-theme='maison'] .hud-dial.is-live .hud-dial-spin,
+:root[data-theme='maison'] .hud-dial.is-live .hud-dial-hand {
+  animation-play-state: running;
+}
+:root[data-theme='maison'] .hud-dial.is-live .hud-dial-hand {
+  opacity: 1;
+}
+:root[data-theme='maison'] .hud-dial-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-top: 50px;
+  text-align: center;
+}
+:root[data-theme='maison'] .hud-dial-word {
+  font: italic 500 27px/1 var(--font-display);
+  color: var(--text);
+}
+:root[data-theme='maison'] .hud-dial-time {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme='maison'] .hud-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+:root[data-theme='maison'] .hud-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+:root[data-theme='maison'] .hud-maison .hud-eyebrow {
+  margin: 0;
+}
+:root[data-theme='maison'] .hud-maison .hud-line {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .hud-maison .hud-line b {
+  color: var(--text);
+  font-weight: 500;
+}
+:root[data-theme='maison'] .hud-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  white-space: nowrap;
+}
+:root[data-theme='maison'] .hud-maison .hud-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:root[data-theme='maison'] .hud-maison .hud-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 14px/1.2 var(--font-ui);
+  color: var(--text);
+}
+:root[data-theme='maison'] .hud-maison .hud-target.mono {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 13.5px;
+}
+:root[data-theme='maison'] .hud-osc {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+:root[data-theme='maison'] .hud-osc.connected {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 18%, transparent);
+}
+:root[data-theme='maison'] .hud-osc.reconnecting {
+  background: var(--warn);
+}
+:root[data-theme='maison'] .hud-osc.error {
+  background: var(--danger);
+}
+/* The compact window's summary line (see the compact rules below). */
+:root[data-theme='maison'] .hud-mini {
+  display: none;
+}
+:root[data-theme='maison'] .hud-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+:root[data-theme='maison'] .hud-cta .hud-lux {
+  min-width: 212px;
+}
+:root[data-theme='maison'] .btn.hud-pause {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: color-mix(in oklab, var(--danger) 85%, var(--text));
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme='maison'] .btn.hud-pause:hover {
+  background: color-mix(in oklab, var(--danger) 8%, transparent);
+}
+/* paused: loud until it is resumed */
+:root[data-theme='maison'] .btn.hud-pause.on {
+  color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--danger) 45%, transparent);
+}
+:root[data-theme='maison'] .hud-maison + .grid {
+  padding-top: 16px;
+}
+
+/* the cards under the hero */
+:root[data-theme='maison'] .grid:has(> .ctl-stack) {
+  grid-template-columns: minmax(0, 1fr) 272px;
+}
+:root[data-theme='maison'] .grid > .panel.ctl-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme='maison'] .ctl-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 18px 20px;
+  border-radius: var(--radius-l);
+  background: var(--mz-card);
+  box-shadow: var(--lx-elev);
+}
+:root[data-theme='maison'] .ctl-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+:root[data-theme='maison'] .ctl-card-head .panel-title {
+  margin: 0;
+  font-size: 14.5px;
+}
+:root[data-theme='maison'] .ctl-card-head .counter {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme='maison'] .ctl-card-head .counter.over {
+  color: var(--danger);
+}
+:root[data-theme='maison'] .ctl-tag,
+:root[data-theme='maison'] .ctl-eyebrow {
+  margin: 0;
+  font: 600 10.5px/1 var(--font-ui);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .ctl-card .msg-input {
+  height: 68px;
+  min-height: 56px;
+  margin: 0;
+  border-radius: var(--radius-m);
+}
+:root[data-theme='maison'] .ctl-card .row.between {
+  margin: 0;
+}
+:root[data-theme='maison'] .ctl-card .btn-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:root[data-theme='maison'] .ctl-spacer {
+  flex: 1;
+}
+:root[data-theme='maison'] .ctl-card .preview {
+  margin: 0;
+}
+:root[data-theme='maison'] .ctl-stack > .btn.wide {
+  margin: 0;
+}
+
+/* right column: telemetry, then availability / profile / more tools */
+:root[data-theme='maison'] .tele-card {
+  gap: 10px;
+  padding: 18px 18px 16px;
+}
+:root[data-theme='maison'] .tele-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+:root[data-theme='maison'] .tele-card-head .mono {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .tele-big {
+  font: 500 34px/1 var(--font-display);
+  color: var(--accent);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+:root[data-theme='maison'] .tele-card svg {
+  display: block;
+  width: 100%;
+  height: 56px;
+}
+:root[data-theme='maison'] .tele-base {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+:root[data-theme='maison'] .tele-area {
+  fill: url(#tele-area);
+  stroke: none;
+}
+:root[data-theme='maison'] .tele-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+:root[data-theme='maison'] .ctl-side {
+  gap: 12px;
+  padding: 18px;
+}
+:root[data-theme='maison'] .ctl-side .ctl-eyebrow:not(:first-child) {
+  margin-top: 4px;
+}
+:root[data-theme='maison'] .avail-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mz-raised);
+  box-shadow:
+    inset 0 1px 0 rgb(255 240 210 / 0.06),
+    inset 0 0 0 1px var(--line-soft);
+  color: var(--text);
+  font: 600 13px/1 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: box-shadow var(--dur) var(--ease);
+}
+:root[data-theme='maison'] .avail-row:hover {
+  box-shadow:
+    inset 0 1px 0 rgb(255 240 210 / 0.06),
+    inset 0 0 0 1px var(--line);
+}
+:root[data-theme='maison'] .avail-row:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+:root[data-theme='maison'] .avail-row svg {
+  flex: none;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .avail-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 18%, transparent);
+}
+:root[data-theme='maison'] .avail-dot.warn {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--warn) 18%, transparent);
+}
+:root[data-theme='maison'] .avail-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+:root[data-theme='maison'] .avail-inst {
+  margin: -4px 0 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+:root[data-theme='maison'] .ctl-side .profile-chips {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: 3px;
+  background: var(--bg-2);
+}
+:root[data-theme='maison'] .ctl-side .profile-chip {
+  justify-content: center;
+  height: 32px;
+  min-width: 0;
+  border: 0;
+}
+:root[data-theme='maison'] .ctl-side .profile-chip:not(.on) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .ctl-side .profile-sel {
+  width: 100%;
+}
+:root[data-theme='maison'] .ctl-rule {
+  width: 100%;
+  height: 1px;
+  margin: 4px 0 0;
+  border: 0;
+  background: var(--line-soft);
+}
+:root[data-theme='maison'] .ctl-side .ctl-more {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+:root[data-theme='maison'] .ctl-more > summary.ctl-more-lux {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px;
+  border-radius: var(--radius-s);
+  color: var(--muted);
+  list-style: none;
+  transition: background var(--dur) var(--ease);
+}
+:root[data-theme='maison'] .ctl-more > summary.ctl-more-lux::-webkit-details-marker {
+  display: none;
+}
+:root[data-theme='maison'] .ctl-more > summary.ctl-more-lux:hover {
+  background: var(--hover);
+}
+:root[data-theme='maison'] .ctl-more-lux b {
+  display: block;
+  font: 600 13.5px/1.2 var(--font-ui);
+  color: var(--text);
+}
+:root[data-theme='maison'] .ctl-more-lux small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .ctl-more[open] > summary.ctl-more-lux {
+  margin-bottom: 10px;
+}
+/* Scheduled sends in the narrow column: the message gets its own line,
+   then "in [5] min" and Queue beneath it */
+:root[data-theme='maison'] .ctl-side .sched-compose {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+:root[data-theme='maison'] .ctl-side .sched-compose .mini-input:first-child {
+  flex: 1 1 100%;
+}
+:root[data-theme='maison'] .ctl-side .sched-compose .interval {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+}
+:root[data-theme='maison'] .ctl-side .sched-compose .interval input {
+  width: 64px;
+  text-align: center;
+}
+
+/* narrower windows: the buttons drop under the facts */
+@media (max-width: 1000px) {
+  :root[data-theme='maison'] .hud-maison {
+    grid-template-columns: 128px minmax(0, 1fr);
+  }
+  :root[data-theme='maison'] .hud-maison .hud-dial {
+    grid-row: 1 / span 2;
+    width: 128px;
+    height: 128px;
+  }
+  :root[data-theme='maison'] .hud-dial-center {
+    padding-top: 38px;
+  }
+  :root[data-theme='maison'] .hud-dial-word {
+    font-size: 21px;
+  }
+  :root[data-theme='maison'] .hud-cta {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+}
+@media (max-width: 760px) {
+  :root[data-theme='maison'] .grid:has(> .ctl-stack) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* compact window (480 x 640): small dial, state + time beside it, one
+   full-width button; the facts and the telemetry card step aside */
+:root[data-theme='maison'][data-compact='1'] .hud-maison {
+  grid-template-columns: 104px minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 10px;
+  padding: 14px;
+}
+:root[data-theme='maison'][data-compact='1'] .hud-maison .hud-dial {
+  grid-row: 1 / span 2;
+  width: 104px;
+  height: 104px;
+}
+:root[data-theme='maison'][data-compact='1'] .hud-dial-center,
+:root[data-theme='maison'][data-compact='1'] .hud-head,
+:root[data-theme='maison'][data-compact='1'] .hud-maison .hud-line,
+:root[data-theme='maison'][data-compact='1'] .hud-facts,
+:root[data-theme='maison'][data-compact='1'] .tele-card {
+  display: none;
+}
+:root[data-theme='maison'][data-compact='1'] .hud-body {
+  gap: 0;
+}
+:root[data-theme='maison'][data-compact='1'] .hud-mini {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+}
+:root[data-theme='maison'] .hud-mini-word {
+  font: italic 500 28px/1 var(--font-display);
+  color: var(--text);
+}
+:root[data-theme='maison'] .hud-mini-time {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme='maison'] .hud-mini-end {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+:root[data-theme='maison'][data-compact='1'] .hud-cta {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 6px;
+}
+:root[data-theme='maison'][data-compact='1'] .hud-cta .hud-lux {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  padding: 0 16px;
+  font-size: 11px;
+}
+:root[data-theme='maison'][data-compact='1'] .btn.hud-pause {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--danger) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--danger) 32%, transparent);
+}
+:root[data-theme='maison'][data-compact='1'] .btn.hud-pause span {
+  display: none;
+}
+/* The cards line up with the hero: no panel padding, and the scrollbar
+   always keeps its own gutter so the right edges match. */
+:root[data-theme='maison'][data-compact='1'] .grid > .panel.ctl-stack {
+  padding: 0 !important;
+}
+:root[data-theme='maison'][data-compact='1'] .grid:has(> .ctl-stack) {
+  align-content: start;
+  padding-right: 2px !important;
+  scrollbar-gutter: stable;
+}
+
+/* ---- 7. buttons: all pills ---- */
+:root[data-theme='maison'] .btn,
+:root[data-theme='maison'] .panic-btn {
+  border-radius: 999px;
+}
+:root[data-theme='maison'] .btn:active:not(:disabled),
+:root[data-theme='maison'] .panic-btn:active {
+  transform: scale(0.97);
+  transition-duration: 90ms;
+}
+/* Gold is kept for the signature button; Send and other primaries are a
+   raised dark pill with a gold icon. */
+:root[data-theme='maison'] .btn.primary,
+:root[data-theme='maison'] .btn.accent:not(.wide) {
+  background: var(--mz-raised);
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 0 rgb(255 240 210 / 0.07),
+    inset 0 0 0 1px var(--line),
+    0 1px 2px rgb(0 0 0 / 0.4);
+}
+:root[data-theme='maison'] .btn.primary svg,
+:root[data-theme='maison'] .btn.accent:not(.wide) svg {
+  color: var(--accent);
+}
+:root[data-theme='maison'] .btn.primary:hover:not(:disabled),
+:root[data-theme='maison'] .btn.accent:not(.wide):hover:not(:disabled) {
+  background: var(--mz-raised);
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 0 rgb(255 240 210 / 0.09),
+    inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, var(--line)),
+    0 8px 18px -10px rgb(0 0 0 / 0.7);
+}
+:root[data-theme='maison'] .btn.primary:active:not(:disabled),
+:root[data-theme='maison'] .btn.accent:not(.wide):active:not(:disabled) {
+  background: var(--mz-raised);
+}
+
+/* the signature button: brushed gold, a light sweep on hover, pressed in on
+   click. Used for Start live updates and the What's new "Got it". */
+:root[data-theme='maison'] .btn.hud-lux,
+:root[data-theme='maison'] .btn.wide.accent,
+:root[data-theme='maison'] .onb-actions .btn.primary {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 52px;
+  min-width: 212px;
+  padding: 0 26px;
+  gap: 10px;
+  border-radius: 999px;
+  background: var(--gold-metal);
+  color: var(--accent-ink);
+  font: 700 12px/1 var(--font-ui);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.55),
+    inset 0 -1px 0 rgb(80 55 20 / 0.35),
+    0 1px 0 rgb(0 0 0 / 0.5),
+    0 16px 30px -16px rgb(0 0 0 / 0.95);
+  transition:
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    filter var(--dur) var(--ease);
+}
+:root[data-theme='maison'] .onb-actions .btn.primary {
+  min-width: 160px;
+}
+:root[data-theme='maison'] .btn.hud-lux svg,
+:root[data-theme='maison'] .btn.wide.accent svg {
+  color: inherit;
+}
+:root[data-theme='maison'] .btn.hud-lux::before,
+:root[data-theme='maison'] .btn.wide.accent::before,
+:root[data-theme='maison'] .onb-actions .btn.primary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 28%,
+    rgb(255 255 255 / 0.6) 47%,
+    rgb(255 255 255 / 0.12) 55%,
+    transparent 70%
+  );
+  transform: translateX(-135%);
+}
+:root[data-theme='maison'] .btn.hud-lux:hover::before,
+:root[data-theme='maison'] .btn.wide.accent:hover::before,
+:root[data-theme='maison'] .onb-actions .btn.primary:hover::before {
+  animation: mz-sheen var(--dur-slow) var(--ease) both;
+}
+:root[data-theme='maison'] .btn.hud-lux:hover:not(:disabled),
+:root[data-theme='maison'] .btn.wide.accent:hover:not(:disabled),
+:root[data-theme='maison'] .onb-actions .btn.primary:hover:not(:disabled) {
+  background: var(--gold-metal);
+  color: var(--accent-ink);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.6),
+    inset 0 -1px 0 rgb(80 55 20 / 0.35),
+    0 1px 0 rgb(0 0 0 / 0.5),
+    0 22px 36px -16px rgb(0 0 0 / 0.95);
+}
+:root[data-theme='maison'] .btn.hud-lux:active:not(:disabled),
+:root[data-theme='maison'] .btn.wide.accent:active:not(:disabled),
+:root[data-theme='maison'] .onb-actions .btn.primary:active:not(:disabled) {
+  background: var(--gold-metal);
+  transform: scale(0.972);
+  filter: brightness(0.96) saturate(0.95);
+  transition-duration: 90ms;
+  box-shadow:
+    inset 0 2px 7px rgb(70 45 10 / 0.5),
+    inset 0 -1px 0 rgb(255 255 255 / 0.25),
+    0 6px 14px -10px rgb(0 0 0 / 0.8);
+}
+:root[data-theme='maison'] .btn.hud-lux:focus-visible,
+:root[data-theme='maison'] .onb-actions .btn.primary:focus-visible {
+  box-shadow:
+    var(--ring),
+    inset 0 1px 0 rgb(255 255 255 / 0.55);
+}
+/* once live: dark, with a gold hairline */
+:root[data-theme='maison'] .btn.hud-lux.is-engaged,
+:root[data-theme='maison'] .btn.hud-lux.is-engaged:hover:not(:disabled),
+:root[data-theme='maison'] .btn.hud-lux.is-engaged:active:not(:disabled) {
+  background: var(--mz-raised);
+  color: var(--accent-2);
+  filter: none;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--accent) 55%, transparent),
+    inset 0 1px 0 rgb(255 240 210 / 0.08),
+    0 16px 30px -16px rgb(0 0 0 / 0.95);
+}
+:root[data-theme='maison'] .btn.hud-lux.is-engaged::before {
+  background: linear-gradient(
+    105deg,
+    transparent 30%,
+    rgb(234 213 166 / 0.16) 48%,
+    transparent 66%
+  );
+}
+
+/* press halo: a thin gold ring opens outward once (pressHalo.ts) */
+:root[data-theme='maison'] :is(.btn, .panic-btn).halo-a {
+  animation: mz-halo-a 760ms var(--ease) both;
+}
+:root[data-theme='maison'] :is(.btn, .panic-btn).halo-b {
+  animation: mz-halo-b 760ms var(--ease) both;
+}
+
+/* ---- 8. switches: pearl knob, gold fill ---- */
+:root[data-theme='maison'] .switch {
+  width: 40px;
+  height: 22px;
+}
+:root[data-theme='maison'] .slider {
+  background: var(--bg-2);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.6),
+    inset 0 0 0 1px var(--line);
+}
+:root[data-theme='maison'] .slider::before,
+:root[data-theme='maison'] .switch:hover .slider::before {
+  width: 16px;
+  height: 16px;
+  left: 3px;
+  top: 3px;
+  background: linear-gradient(180deg, #d9d1c2, #8f8676);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.5);
+  transition:
+    transform 320ms var(--ease),
+    width 90ms var(--ease),
+    background var(--dur) var(--ease);
+}
+:root[data-theme='maison'] .switch input:checked + .slider {
+  background: var(--gold-metal);
+  box-shadow: inset 0 1px 2px rgb(70 45 10 / 0.4);
+}
+:root[data-theme='maison'] .switch input:checked + .slider::before {
+  transform: translateX(18px);
+  background: linear-gradient(180deg, #fffdf7, #e7decd);
+}
+:root[data-theme='maison'] .switch:active .slider::before {
+  width: 19px;
+}
+:root[data-theme='maison'] .switch:active input:checked + .slider::before {
+  transform: translateX(15px);
+}
+
+/* ---- 9. checkboxes: gold, the tick draws in ---- */
+:root[data-theme='maison'] input[type='checkbox']:not(.switch input):checked {
+  background: var(--gold-metal);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5);
+}
+:root[data-theme='maison'] input[type='checkbox']:not(.switch input):checked::after {
+  animation: mz-check-in 260ms var(--ease) both;
+}
+
+/* ---- 10. segmented controls and tabs: pills with a raised thumb ---- */
+:root[data-theme='maison'] .seg,
+:root[data-theme='maison'] .profile-chips {
+  border-radius: 999px;
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.5),
+    inset 0 0 0 1px var(--line-soft);
+}
+:root[data-theme='maison'] .seg-btn,
+:root[data-theme='maison'] .profile-chip,
+:root[data-theme='maison'] .tab {
+  border-radius: 999px;
+}
+:root[data-theme='maison'] .seg-btn.on,
+:root[data-theme='maison'] .profile-chip.on,
+:root[data-theme='maison'] .tab.on {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--panel-2), #fff 6%), var(--panel-2));
+  box-shadow:
+    inset 0 1px 0 rgb(255 240 210 / 0.09),
+    inset 0 0 0 1px var(--line),
+    0 2px 6px rgb(0 0 0 / 0.5);
+}
+
+/* ---- 11. chips: press, pin lozenge ---- */
+:root[data-theme='maison'] .status-btn {
+  transition:
+    background var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+:root[data-theme='maison'] .status-btn:active {
+  transform: scale(0.96);
+  transition-duration: 90ms;
+}
+:root[data-theme='maison'] .status-btn.on {
+  background: linear-gradient(180deg, rgb(212 180 122 / 0.16), rgb(212 180 122 / 0.08));
+  color: var(--accent-2);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--accent) 50%, transparent),
+    inset 0 1px 0 rgb(255 240 210 / 0.08);
+}
+:root[data-theme='maison'] .status-btn.on::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 1px;
+  background: var(--gold-metal);
+  transform: rotate(45deg);
+  animation: mz-pin-pop 360ms var(--ease) both;
+}
+:root[data-theme='maison'] .token-chip.on {
+  background: linear-gradient(180deg, rgb(212 180 122 / 0.14), rgb(212 180 122 / 0.06));
+}
+
+/* ---- 11b. Status page: "Now cycling" card + Keep alive up top ---- */
+:root[data-theme='maison'] .st-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 292px;
+  gap: 16px;
+}
+@container (max-width: 640px) {
+  :root[data-theme='maison'] .st-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+:root[data-theme='maison'] .feat.st-card.st-now {
+  flex-direction: row;
+  align-items: center;
+  gap: 20px;
+  min-height: 104px;
+  padding: 16px 22px;
+}
+:root[data-theme='maison'] .st-now-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+:root[data-theme='maison'] .st-now-eyebrow {
+  margin: 0;
+  font: 600 10.5px/1 var(--font-ui);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .st-now-word {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  font: italic 500 32px/1.05 var(--font-display);
+  color: var(--text);
+}
+:root[data-theme='maison'] .st-now-word.empty {
+  color: var(--muted);
+}
+:root[data-theme='maison'] .st-now-icon {
+  flex: none;
+  font-style: normal;
+  font-size: 26px;
+}
+:root[data-theme='maison'] .st-now-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+:root[data-theme='maison'] .st-now-track {
+  display: block;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line-soft);
+}
+:root[data-theme='maison'] .st-now-fill {
+  display: block;
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: var(--gold-metal);
+}
+:root[data-theme='maison'] .st-now-fill.full {
+  transform: none;
+}
+:root[data-theme='maison'] .st-now-fill.run {
+  animation: mz-fill linear both;
+}
+:root[data-theme='maison'] .st-now > .pin-counter {
+  flex: none;
+  align-self: center;
+}
+/* narrow: the pinned count drops under the bar so the label stays on one line */
+@container (max-width: 520px) {
+  :root[data-theme='maison'] .feat.st-card.st-now {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  :root[data-theme='maison'] .st-now > .pin-counter {
+    align-self: flex-start;
+  }
+}
+:root[data-theme='maison'] .feat.st-card.st-keep {
+  justify-content: center;
+  gap: 10px;
+  min-height: 104px;
+  padding: 16px 20px;
+}
+:root[data-theme='maison'] .st-keep .inline-num {
+  color: var(--muted);
+}
+:root[data-theme='maison'] .st-lux .st-grid {
+  align-items: stretch;
+}
+:root[data-theme='maison'] .st-lux .st-col > .st-card {
+  flex: 1;
+}
+
+/* ---- 11c. Now Playing: the song on a turning record ---- */
+:root[data-theme='maison'] .np-hero {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  padding: 4px 0 20px;
+  border-bottom: 1px solid var(--line-soft);
+}
+:root[data-theme='maison'] .np-disc {
+  flex: none;
+  width: 120px;
+  height: 120px;
+  filter: drop-shadow(0 10px 18px rgb(0 0 0 / 0.55));
+}
+:root[data-theme='maison'] .np-disc.spin {
+  animation: mz-disc 7s linear infinite;
+}
+:root[data-theme='maison'] .np-vinyl {
+  fill: #0a0908;
+  stroke: var(--line);
+  stroke-width: 1;
+}
+:root[data-theme='maison'] .np-groove {
+  fill: none;
+  stroke: rgb(255 240 210 / 0.05);
+  stroke-width: 1;
+}
+:root[data-theme='maison'] .np-sheen {
+  fill: none;
+  stroke: rgb(255 245 225 / 0.14);
+  stroke-width: 6;
+  stroke-linecap: round;
+}
+:root[data-theme='maison'] .np-hole {
+  fill: #0a0908;
+}
+:root[data-theme='maison'] .np-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+:root[data-theme='maison'] .np-eyebrow {
+  margin: 0;
+  font: 600 10.5px/1 var(--font-ui);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .np-title {
+  overflow: hidden;
+  font: 500 36px/1.08 var(--font-display);
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+:root[data-theme='maison'] .np-title.empty {
+  font-style: italic;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .np-sub {
+  overflow: hidden;
+  font-size: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+:root[data-theme='maison'] .np-progress {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+:root[data-theme='maison'] .np-progress .mono {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme='maison'] .np-progress .mono:last-child {
+  text-align: right;
+}
+:root[data-theme='maison'] .np-track {
+  position: relative;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line);
+}
+:root[data-theme='maison'] .np-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: var(--gold-metal);
+  transition: width 1s linear;
+}
+:root[data-theme='maison'] .np-knob {
+  position: absolute;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #fffdf7, #e2d8c6);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+  transition: left 1s linear;
+}
+
+/* The record card takes the page header's place: its title and icon step
+   aside and the on/off switch + order arrows sit at the card's right. */
+:root[data-theme='maison'] .feat:has(> .np-hero) {
+  position: relative;
+}
+:root[data-theme='maison'] .np-hero + .fh-wrap,
+:root[data-theme='maison'] .np-hero + .fh-wrap .fh {
+  position: static;
+}
+:root[data-theme='maison'] .np-hero + .fh-wrap .fh-icon,
+:root[data-theme='maison'] .np-hero + .fh-wrap .fh-text,
+:root[data-theme='maison'] .np-hero + .fh-wrap .fh-sep {
+  display: none;
+}
+:root[data-theme='maison'] .np-hero + .fh-wrap .fh-actions {
+  position: absolute;
+  top: 26px;
+  right: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  width: 220px;
+  gap: 12px 4px;
+  padding: 0;
+}
+:root[data-theme='maison'] .np-hero + .fh-wrap .fh-actions .switch {
+  margin-left: 8px;
+}
+:root[data-theme='maison'] .feat:has(> .np-hero + .fh-wrap .fh-actions) .np-info {
+  padding-right: 236px;
+}
+/* narrow / compact: the switch and arrows run in one row across the top,
+   the song gets the full width beside a smaller record */
+@media (max-width: 640px) {
+  :root[data-theme='maison'] .feat:has(> .np-hero + .fh-wrap .fh-actions) .np-hero {
+    padding-top: 46px;
+  }
+  :root[data-theme='maison'] .np-hero {
+    gap: 18px;
+  }
+  :root[data-theme='maison'] .np-disc {
+    width: 92px;
+    height: 92px;
+  }
+  :root[data-theme='maison'] .np-title {
+    font-size: 28px;
+  }
+  :root[data-theme='maison'] .np-hero + .fh-wrap .fh-actions {
+    top: 18px;
+    right: 18px;
+    width: auto;
+    flex-wrap: nowrap;
+  }
+  :root[data-theme='maison'] .feat:has(> .np-hero + .fh-wrap .fh-actions) .np-info {
+    padding-right: 0;
+  }
+}
+
+/* ---- 12. chatbox preview: a spotlight and an avatar under the bubble ---- */
+:root[data-theme='maison'] .preview {
+  position: relative;
+  overflow: hidden;
+  align-items: flex-start;
+  min-height: 140px;
+  padding: 18px 16px 52px;
+  background:
+    radial-gradient(55% 90% at 50% 0%, rgb(241 234 220 / 0.09), transparent 72%),
+    linear-gradient(180deg, color-mix(in oklab, var(--panel-2), #fff 2%), var(--bg-2));
+}
+:root[data-theme='maison'] .preview-avatar {
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  width: 86px;
+  height: 40px;
+  translate: -50% 0;
+  pointer-events: none;
+}
+:root[data-theme='maison'] .preview-avatar circle {
+  fill: color-mix(in oklab, var(--panel-2), var(--text) 9%);
+}
+:root[data-theme='maison'] .preview-avatar path {
+  fill: color-mix(in oklab, var(--panel-2), var(--text) 7%);
+}
+:root[data-theme='maison'] .preview > :not(.preview-avatar) {
+  position: relative;
+  z-index: 1;
+}
+:root[data-theme='maison'] .preview > .muted {
+  align-self: center;
+}
+
+/* ---- 13. telemetry: the big number in the display serif ---- */
+:root[data-theme='maison'] .metric-value.a {
+  font-family: var(--font-display);
+  font-weight: 500;
+}
+
+/* ---- 14. theme picker: overlapping swatch coins ---- */
+:root[data-theme='maison'] .theme-grid {
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 10px;
+}
+:root[data-theme='maison'] .theme-card {
+  min-width: 0;
+  min-height: 56px;
+  padding: 10px 14px;
+  gap: 12px;
+  border-radius: var(--radius-m);
+  text-align: left;
+}
+:root[data-theme='maison'] .theme-card.on {
+  background: linear-gradient(180deg, rgb(212 180 122 / 0.12), rgb(212 180 122 / 0.05));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--accent) 60%, transparent),
+    inset 0 1px 0 rgb(255 240 210 / 0.08);
+}
+:root[data-theme='maison'] .theme-swatch {
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+:root[data-theme='maison'] .theme-swatch span {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: -10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--panel-2);
+}
+:root[data-theme='maison'] .theme-swatch span:first-child {
+  margin-left: 0;
+}
+:root[data-theme='maison'] .theme-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13.5px;
+  letter-spacing: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* the Maison Theme page: cards */
+:root[data-theme='maison'] .grid > .panel:has(> .theme-lux) {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme='maison'] .theme-lux {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  container-type: inline-size;
+}
+:root[data-theme='maison'] .tl-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px 22px;
+  border-radius: var(--radius-l);
+  background: var(--mz-card);
+  box-shadow: var(--lx-elev);
+}
+:root[data-theme='maison'] .tl-hair::before {
+  content: '';
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: var(--mz-hair);
+}
+:root[data-theme='maison'] .tl-card h3 {
+  margin: 0;
+  font: 600 14.5px/1.3 var(--font-ui);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+:root[data-theme='maison'] .tl-card > p.small {
+  margin: -4px 0 0;
+}
+:root[data-theme='maison'] .tl-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+:root[data-theme='maison'] .tl-title {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+:root[data-theme='maison'] .tl-current {
+  font: italic 500 20px/1 var(--font-display);
+  color: var(--accent-2);
+}
+:root[data-theme='maison'] .tl-count {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .tl-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+:root[data-theme='maison'] .theme-lux .theme-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+:root[data-theme='maison'] .theme-lux .theme-card {
+  align-items: center;
+  height: 52px;
+  min-height: 52px;
+  padding: 0 12px;
+}
+:root[data-theme='maison'] .theme-tick {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+}
+/* compact: two narrow columns, the gold ring alone marks the pick */
+:root[data-theme='maison'][data-compact='1'] .theme-tick {
+  display: none;
+}
+@container (max-width: 720px) {
+  :root[data-theme='maison'] .tl-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 480px) {
+  :root[data-theme='maison'] .theme-lux .theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---- 14b. Settings: underline tabs, cards ---- */
+:root[data-theme='maison'] .grid > .panel:has(> .settings-panel.set-lux) {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme='maison'] .settings-panel.set-lux {
+  gap: 20px;
+  container-type: inline-size;
+}
+:root[data-theme='maison'] .set-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--tab-n, 5), minmax(0, 1fr));
+  margin: 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+:root[data-theme='maison'] .set-tab {
+  padding: 6px 4px 14px;
+  border: 0;
+  background: none;
+  font: 600 13px/1.2 var(--font-ui);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease);
+}
+:root[data-theme='maison'] .set-tab:hover,
+:root[data-theme='maison'] .set-tab.on {
+  color: var(--text);
+}
+:root[data-theme='maison'] .set-tab:focus-visible {
+  outline: none;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+:root[data-theme='maison'] .set-tab-bar {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  display: flex;
+  justify-content: center;
+  width: calc(100% / var(--tab-n, 5));
+  height: 2px;
+  transform: translateX(calc(var(--tab-i, 0) * 100%));
+  transition: transform 420ms var(--ease);
+  pointer-events: none;
+}
+:root[data-theme='maison'] .set-tab-bar::before {
+  content: '';
+  width: 56px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--gold-metal);
+}
+:root[data-theme='maison'] .set-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+  animation: mz-pane-in 420ms var(--ease) both;
+}
+:root[data-theme='maison'] .set-col,
+:root[data-theme='maison'] .set-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+:root[data-theme='maison'] .set-stack {
+  animation: mz-pane-in 420ms var(--ease) both;
+}
+:root[data-theme='maison'] .set-stack > .set-cards {
+  align-items: stretch;
+  animation: none;
+}
+@container (max-width: 640px) {
+  :root[data-theme='maison'] .set-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+:root[data-theme='maison'] .set-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 20px 22px;
+  border-radius: var(--radius-l);
+  background: var(--mz-card);
+  box-shadow: var(--lx-elev);
+}
+:root[data-theme='maison'] .set-card.set-pane {
+  gap: 4px;
+  animation: mz-pane-in 420ms var(--ease) both;
+}
+:root[data-theme='maison'] .set-hair::before {
+  content: '';
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: var(--mz-hair);
+}
+:root[data-theme='maison'] .set-eyebrow {
+  margin: 0 0 8px;
+  font: 600 10.5px/1 var(--font-ui);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .set-card .set-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+:root[data-theme='maison'] .set-card .set-toggle {
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 0;
+}
+:root[data-theme='maison'] .set-card .set-toggle + .set-toggle {
+  border-top: 1px solid var(--line-soft);
+}
+:root[data-theme='maison'] .set-card .set-toggle:last-child {
+  padding-bottom: 0;
+}
+:root[data-theme='maison'] .set-card .set-toggle-text {
+  gap: 3px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+:root[data-theme='maison'] .set-card .set-toggle-text .set-hint {
+  font-weight: 400;
+}
+:root[data-theme='maison'] .set-sep {
+  margin-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+:root[data-theme='maison'] .set-link-card {
+  padding: 6px;
+}
+:root[data-theme='maison'] .set-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  list-style: none;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+:root[data-theme='maison'] .set-link::-webkit-details-marker {
+  display: none;
+}
+:root[data-theme='maison'] .set-link:hover {
+  background: var(--hover);
+}
+:root[data-theme='maison'] .set-link > span {
+  flex: 1;
+  min-width: 0;
+}
+:root[data-theme='maison'] .set-link b {
+  display: block;
+  font: 600 13.5px/1.25 var(--font-ui);
+  color: var(--text);
+}
+:root[data-theme='maison'] .set-link small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .set-link-card .set-details[open] {
+  padding: 0 8px 8px;
+}
+:root[data-theme='maison'] .set-link-card .set-details[open] > .set-link {
+  margin: 0 -8px 8px;
+}
+
+/* Backup & Updates */
+:root[data-theme='maison'] .set-update {
+  gap: 18px;
+  padding: 24px;
+}
+:root[data-theme='maison'] .set-update .set-eyebrow {
+  margin: 0;
+}
+:root[data-theme='maison'] .upd-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+:root[data-theme='maison'] .upd-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 64px;
+  height: 64px;
+  color: var(--accent);
+}
+:root[data-theme='maison'] .upd-ring > svg:first-child {
+  position: absolute;
+  inset: 0;
+  width: 64px;
+  height: 64px;
+}
+/* the icon sits above the ring's filled face */
+:root[data-theme='maison'] .upd-ring > svg + svg {
+  position: relative;
+}
+:root[data-theme='maison'] .upd-ring-bg {
+  fill: var(--bg-2);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+:root[data-theme='maison'] .upd-ring-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 151 151;
+  transform-origin: 32px 32px;
+}
+:root[data-theme='maison'] .upd-ring.busy .upd-ring-arc {
+  stroke-dasharray: 38 113;
+  animation: mz-spin 1.1s linear infinite;
+}
+:root[data-theme='maison'] .upd-ring.new .upd-ring-arc {
+  stroke: var(--accent-2);
+}
+:root[data-theme='maison'] .upd-ring.err,
+:root[data-theme='maison'] .upd-ring.idle {
+  color: var(--muted);
+}
+:root[data-theme='maison'] .upd-ring.err .upd-ring-arc,
+:root[data-theme='maison'] .upd-ring.idle .upd-ring-arc {
+  stroke: color-mix(in oklab, var(--muted) 45%, transparent);
+}
+:root[data-theme='maison'] .upd-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+:root[data-theme='maison'] .upd-ver {
+  font: 500 30px/1 var(--font-display);
+  color: var(--text);
+}
+:root[data-theme='maison'] .upd-ver em {
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--accent-2);
+}
+:root[data-theme='maison'] .upd-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .upd-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+:root[data-theme='maison'] .upd-dot.new {
+  background: var(--accent);
+}
+:root[data-theme='maison'] .upd-dot.busy {
+  background: var(--warn);
+  animation: mz-breathe 1.4s ease-in-out infinite;
+}
+:root[data-theme='maison'] .upd-dot.err {
+  background: var(--warn);
+}
+:root[data-theme='maison'] .upd-dot.idle {
+  background: var(--muted);
+}
+:root[data-theme='maison'] .set-card > .bk-list {
+  margin-top: 0;
+}
+:root[data-theme='maison'] .upd-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+:root[data-theme='maison'] .set-card .row {
+  gap: 8px;
+  margin-top: 6px;
+}
+:root[data-theme='maison'] .set-danger {
+  box-shadow:
+    var(--lx-elev),
+    inset 0 0 0 1px color-mix(in oklab, var(--danger) 22%, transparent);
+}
+:root[data-theme='maison'] .set-card .ctl-h:first-child {
+  margin-top: 0;
+}
+
+/* ---- 15. What's new: the modal rises in ---- */
+:root[data-theme='maison'] .onb-backdrop {
+  background: rgb(8 7 6 / 0.6);
+  backdrop-filter: blur(8px);
+  animation: mz-fade 320ms var(--ease) both;
+}
+:root[data-theme='maison'] .onb-card {
+  position: relative;
+  border-radius: 22px;
+  background: var(--mz-card);
+  box-shadow: var(--lx-elev-2);
+  animation: mz-modal-in 520ms var(--ease) both;
+}
+:root[data-theme='maison'] .onb-card::before {
+  content: '';
+  position: absolute;
+  left: 28px;
+  right: 28px;
+  top: 0;
+  height: 1px;
+  pointer-events: none;
+  background: var(--mz-hair);
+}
+:root[data-theme='maison'] .onb-title {
+  font-size: 40px;
+}
+/* Keep the title and the Got it button in view; only the list scrolls. */
+:root[data-theme='maison'] .onb-card:has(> .onb-body) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+:root[data-theme='maison'] .onb-card > .onb-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+:root[data-theme='maison'] .onb-card > :not(.onb-body) {
+  flex: none;
+}
+
+:root[data-theme='maison'] .wn-card {
+  width: min(460px, calc(100vw - 40px));
+  max-height: calc(100vh - 56px);
+  padding: 32px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--panel), #fff 2.5%),
+    var(--panel) 50%
+  );
+}
+:root[data-theme='maison'] .wn-card:focus {
+  outline: none;
+}
+:root[data-theme='maison'] .wn-card::before {
+  left: 32px;
+  right: 32px;
+  background: linear-gradient(90deg, transparent, rgb(212 180 122 / 0.7), transparent);
+}
+:root[data-theme='maison'] .btn.wn-close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 999px;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .btn.wn-close:hover {
+  color: var(--text);
+}
+:root[data-theme='maison'] .wn-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font: 600 10.5px/1 var(--font-ui);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .wn-lozenge {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--gold-metal);
+  transform: rotate(45deg);
+}
+:root[data-theme='maison'] .wn-version {
+  margin: 16px 0 0;
+  font: 500 44px/1 var(--font-display);
+  letter-spacing: -0.005em;
+  color: var(--text);
+}
+:root[data-theme='maison'] .wn-version em,
+:root[data-theme='maison'] .wn-older-head em {
+  font-style: italic;
+  color: var(--accent-2);
+}
+:root[data-theme='maison'] .wn-date {
+  margin: 10px 0 0;
+  font: 400 12px/1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+:root[data-theme='maison'] .wn-rule {
+  display: block;
+  flex: none;
+  height: 1px;
+  margin: 24px 0 22px;
+  background: var(--line);
+  transform-origin: left;
+  animation: mz-rule 900ms 200ms var(--ease) both;
+}
+:root[data-theme='maison'] .wn-body {
+  overflow-y: auto;
+  margin-right: -12px;
+  padding-right: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+:root[data-theme='maison'] .wn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+:root[data-theme='maison'] .wn-list li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  animation: mz-item-in 600ms calc(260ms + var(--i, 0) * 100ms) var(--ease) both;
+}
+:root[data-theme='maison'] .wn-num {
+  font: italic 500 18px/1.2 var(--font-display);
+  color: var(--accent);
+}
+:root[data-theme='maison'] .onb-body .wn-title {
+  font-weight: 600;
+  color: var(--text);
+}
+:root[data-theme='maison'] .wn-desc {
+  color: var(--muted);
+}
+:root[data-theme='maison'] .wn-older {
+  margin-top: 26px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line-soft);
+}
+:root[data-theme='maison'] .wn-older-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 14px;
+  font: 500 24px/1 var(--font-display);
+  color: var(--text);
+}
+:root[data-theme='maison'] .wn-older-head .wn-date {
+  margin: 0;
+  font-size: 11.5px;
+}
+:root[data-theme='maison'] .wn-older .wn-list {
+  gap: 12px;
+  font-size: 12.5px;
+}
+:root[data-theme='maison'] .wn-older .wn-num {
+  font-size: 16px;
+}
+:root[data-theme='maison'] .wn-actions {
+  justify-content: flex-end;
+  margin-top: 30px;
+}
+:root[data-theme='maison'] .wn-actions .btn.primary {
+  min-height: 46px;
+  min-width: 140px;
+}
+
+/* ---- 16. motion ---- */
+@keyframes mz-pane-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes mz-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes mz-disc {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes mz-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes mz-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes mz-dial-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes mz-dial-tick {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes mz-sheen {
+  from {
+    transform: translateX(-135%);
+  }
+  to {
+    transform: translateX(135%);
+  }
+}
+/* Two identical keyframes so swapping the class restarts the ring. */
+@keyframes mz-halo-a {
+  from {
+    outline: 1px solid color-mix(in oklab, var(--accent) 90%, transparent);
+    outline-offset: 0;
+  }
+  to {
+    outline: 1px solid transparent;
+    outline-offset: 12px;
+  }
+}
+@keyframes mz-halo-b {
+  from {
+    outline: 1px solid color-mix(in oklab, var(--accent) 90%, transparent);
+    outline-offset: 0;
+  }
+  to {
+    outline: 1px solid transparent;
+    outline-offset: 12px;
+  }
+}
+@keyframes mz-check-in {
+  from {
+    opacity: 0;
+    transform: translateY(-1px) rotate(-45deg) scale(0.4);
+  }
+}
+@keyframes mz-pin-pop {
+  from {
+    transform: rotate(45deg) scale(0);
+  }
+  60% {
+    transform: rotate(45deg) scale(1.35);
+  }
+  to {
+    transform: rotate(45deg) scale(1);
+  }
+}
+@keyframes mz-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes mz-rule {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes mz-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes mz-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+}
+
+/* Windows "show animations" off: sweeps, rings and the dial stand still. */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme='maison'] *,
+  :root[data-theme='maison'] *::before,
+  :root[data-theme='maison'] *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  :root[data-theme='maison'] .hud-dial-spin,
+  :root[data-theme='maison'] .hud-dial-hand,
+  :root[data-theme='maison'] .np-disc,
+  :root[data-theme='maison'] .st-now-fill,
+  :root[data-theme='maison'] .upd-ring-arc {
+    animation: none !important;
+  }
+}

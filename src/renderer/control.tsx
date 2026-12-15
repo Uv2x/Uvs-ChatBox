@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
-import type { AppSettings, AppState, HistoryEntry, ConnStatus } from '../shared/types';
+import { ChevronRight, Pause, Play, Wrench } from 'lucide-react';
+import type {
+  AppSettings,
+  AppState,
+  HistoryEntry,
+  ConnStatus,
+  AfkState,
+  InstanceEvent,
+} from '../shared/types';
 import { ScheduledSendsPanel } from './scheduled';
 
 /**
@@ -16,8 +23,17 @@ export function ControlPanel(props: {
   settings: AppSettings;
   onPersist: (s: AppSettings) => void;
   flash: (m: string) => void;
+  /** Maison layout: one card with availability, profile and More tools
+   *  (the hero holds the connection state and the Pause button). */
+  lux?: {
+    afk: AfkState | null;
+    instance: InstanceEvent | null;
+    onOpenStatus: () => void;
+    /** Prism: the Pause switch lives in this card (Maison has it in the hero). */
+    pause?: boolean;
+  };
 }) {
-  const { settings, flash } = props;
+  const { settings, flash, lux } = props;
   const [state, setState] = useState<AppState | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [conn, setConn] = useState<ConnStatus | null>(null);
@@ -72,6 +88,193 @@ export function ControlPanel(props: {
     flash(`Set {${varName}}`);
   };
 
+  /* Profile chip picker — each profile renders as a colored chip
+      with its emoji + name. Click switches. Active profile is
+      outlined in its own accent color. Falls back to a vanilla
+      <select> when there are 4+ profiles to avoid horizontal sprawl. */
+  const profilePicker =
+    settings.profiles.length <= 4 ? (
+      <div className="profile-chips">
+        {settings.profiles.map((p) => (
+          <button
+            key={p.id}
+            className={`profile-chip ${settings.activeProfileId === p.id ? 'on' : ''}`}
+            style={p.color ? { ['--prof-color' as string]: p.color } : undefined}
+            onClick={() => switchProfile(p.id)}
+            title={p.name}
+          >
+            {p.icon && <span className="profile-chip-icon">{p.icon}</span>}
+            <span>{p.name}</span>
+          </button>
+        ))}
+      </div>
+    ) : (
+      <select
+        className="profile-sel"
+        value={settings.activeProfileId}
+        onChange={(e) => switchProfile(e.target.value)}
+      >
+        {settings.profiles.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.icon ? `${p.icon} ` : ''}
+            {p.name}
+          </option>
+        ))}
+      </select>
+    );
+
+  const moreTools = (
+    <details className="ctl-more">
+      {lux ? (
+        <summary className="ctl-more-lux">
+          <Wrench size={15} strokeWidth={1.5} aria-hidden />
+          <span>
+            <b>More tools</b>
+            <small>Schedules, variables, history</small>
+          </span>
+        </summary>
+      ) : (
+        <summary>More tools — scheduled sends, variables, history</summary>
+      )}
+      {/* Scheduled send-later outbox — compose now, send at a delay. */}
+      <ScheduledSendsPanel flash={flash} />
+
+      {/* Variables (spec §4) */}
+      <h3 className="ctl-h">Variables</h3>
+      <div className="var-row">
+        <input
+          className="mini-input"
+          value={varName}
+          onChange={(e) => setVarName(e.target.value)}
+          placeholder="name"
+        />
+        <input
+          className="mini-input"
+          value={varValue}
+          onChange={(e) => setVarValue(e.target.value)}
+          placeholder="value"
+        />
+        <button className="btn ghost tiny" onClick={setVariable}>
+          Set
+        </button>
+      </div>
+      {state && Object.keys(state.variables).length > 0 && (
+        <div className="var-list">
+          {Object.entries(state.variables).map(([k, v]) => (
+            <span key={k} className="var-chip">
+              {`{${k}}`}={v}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Live OSC parameter monitor (spec §12) */}
+      {settings.featureToggles.connectionMonitor && conn && conn.monitor.length > 0 && (
+        <>
+          <h3 className="ctl-h">OSC Monitor</h3>
+          <div className="monitor">
+            {conn.monitor.slice(0, 8).map((m, i) => (
+              <div key={i} className="mon-row">
+                <span className="mon-addr">{m.address}</span>
+                <span className="mon-val">{m.value}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* History (spec §11) */}
+      {settings.featureToggles.history && (
+        <>
+          <div className="row between">
+            <h3 className="ctl-h">History</h3>
+            <button className="btn ghost tiny" onClick={undo}>
+              ↶ Undo
+            </button>
+          </div>
+          <div className="history">
+            {history.length === 0 ? (
+              <span className="muted small">No actions yet.</span>
+            ) : (
+              history.slice(0, 12).map((h, i) => (
+                <div key={i} className={`hist-row ${h.ok ? '' : 'err'}`}>
+                  <span className="hist-time">
+                    {new Date(h.at).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}
+                  </span>
+                  <span className="hist-desc">{h.describe}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </>
+      )}
+    </details>
+  );
+
+  if (lux) {
+    const away = lux.afk?.afk;
+    const inst = lux.instance;
+    return (
+      <div className="ctl-card ctl-side">
+        <p className="ctl-eyebrow">Availability</p>
+        <button
+          type="button"
+          className="avail-row"
+          onClick={lux.onOpenStatus}
+          title="Open the Status tab"
+        >
+          <span className={`avail-dot ${away ? 'warn' : ''}`} />
+          <span className="avail-word">
+            {away ? `AFK ${Math.floor((lux.afk?.idleSec || 0) / 60)}m` : 'Active'}
+          </span>
+          {currentStatus && (
+            <span className="avail-status">
+              {currentStatus.icon} {currentStatus.label}
+            </span>
+          )}
+          <ChevronRight size={14} strokeWidth={1.5} aria-hidden />
+        </button>
+        {inst && (
+          <p className="avail-inst">
+            {inst.type === 'join'
+              ? '➕'
+              : inst.type === 'leave'
+                ? '➖'
+                : inst.type === 'world'
+                  ? '🌐'
+                  : '🚪'}{' '}
+            {inst.detail}
+          </p>
+        )}
+        <p className="ctl-eyebrow">Profile</p>
+        {profilePicker}
+        {lux.pause && (
+          <button
+            type="button"
+            className={`btn ctl-pause ${paused ? 'on' : ''}`}
+            onClick={togglePaused}
+            aria-pressed={paused}
+            title={
+              paused
+                ? 'Nothing is being sent to VRChat. Click to resume.'
+                : 'Stop every feature from sending to the chatbox. The tray menu has the same switch.'
+            }
+          >
+            {paused ? <Play size={13} aria-hidden /> : <Pause size={13} aria-hidden />}
+            {paused ? 'Resume sending' : 'Pause all sending'}
+          </button>
+        )}
+        {settings.ai?.enabled && <AiGenerateRow settings={settings} flash={flash} />}
+        <hr className="ctl-rule" />
+        {moreTools}
+      </div>
+    );
+  }
+
   return (
     <div className="control">
       {/* Connection + state header */}
@@ -88,39 +291,7 @@ export function ControlPanel(props: {
         <span className="ctl-status">
           {currentStatus ? `${currentStatus.icon} ${currentStatus.label}` : '—'}
         </span>
-        {/* Profile chip picker — each profile renders as a colored chip
-            with its emoji + name. Click switches. Active profile is
-            outlined in its own accent color. Falls back to a vanilla
-            <select> when there are 4+ profiles to avoid horizontal sprawl. */}
-        {settings.profiles.length <= 4 ? (
-          <div className="profile-chips">
-            {settings.profiles.map((p) => (
-              <button
-                key={p.id}
-                className={`profile-chip ${settings.activeProfileId === p.id ? 'on' : ''}`}
-                style={p.color ? { ['--prof-color' as string]: p.color } : undefined}
-                onClick={() => switchProfile(p.id)}
-                title={p.name}
-              >
-                {p.icon && <span className="profile-chip-icon">{p.icon}</span>}
-                <span>{p.name}</span>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <select
-            className="profile-sel"
-            value={settings.activeProfileId}
-            onChange={(e) => switchProfile(e.target.value)}
-          >
-            {settings.profiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.icon ? `${p.icon} ` : ''}
-                {p.name}
-              </option>
-            ))}
-          </select>
-        )}
+        {profilePicker}
       </div>
 
       {/* Pause switch — gates ALL chatbox sends at the OSC layer. While
@@ -145,86 +316,7 @@ export function ControlPanel(props: {
           manual textarea (you can edit before sending) or sends directly. */}
       {settings.ai?.enabled && <AiGenerateRow settings={settings} flash={flash} />}
 
-      {/* Less-used tools, collapsed so the main screen stays calm. */}
-      <details className="ctl-more">
-        <summary>More tools — scheduled sends, variables, history</summary>
-        {/* Scheduled send-later outbox — compose now, send at a delay. */}
-        <ScheduledSendsPanel flash={flash} />
-
-        {/* Variables (spec §4) */}
-        <h3 className="ctl-h">Variables</h3>
-        <div className="var-row">
-          <input
-            className="mini-input"
-            value={varName}
-            onChange={(e) => setVarName(e.target.value)}
-            placeholder="name"
-          />
-          <input
-            className="mini-input"
-            value={varValue}
-            onChange={(e) => setVarValue(e.target.value)}
-            placeholder="value"
-          />
-          <button className="btn ghost tiny" onClick={setVariable}>
-            Set
-          </button>
-        </div>
-        {state && Object.keys(state.variables).length > 0 && (
-          <div className="var-list">
-            {Object.entries(state.variables).map(([k, v]) => (
-              <span key={k} className="var-chip">
-                {`{${k}}`}={v}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Live OSC parameter monitor (spec §12) */}
-        {settings.featureToggles.connectionMonitor && conn && conn.monitor.length > 0 && (
-          <>
-            <h3 className="ctl-h">OSC Monitor</h3>
-            <div className="monitor">
-              {conn.monitor.slice(0, 8).map((m, i) => (
-                <div key={i} className="mon-row">
-                  <span className="mon-addr">{m.address}</span>
-                  <span className="mon-val">{m.value}</span>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-
-        {/* History (spec §11) */}
-        {settings.featureToggles.history && (
-          <>
-            <div className="row between">
-              <h3 className="ctl-h">History</h3>
-              <button className="btn ghost tiny" onClick={undo}>
-                ↶ Undo
-              </button>
-            </div>
-            <div className="history">
-              {history.length === 0 ? (
-                <span className="muted small">No actions yet.</span>
-              ) : (
-                history.slice(0, 12).map((h, i) => (
-                  <div key={i} className={`hist-row ${h.ok ? '' : 'err'}`}>
-                    <span className="hist-time">
-                      {new Date(h.at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        second: '2-digit',
-                      })}
-                    </span>
-                    <span className="hist-desc">{h.describe}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </>
-        )}
-      </details>
+      {moreTools}
     </div>
   );
 }

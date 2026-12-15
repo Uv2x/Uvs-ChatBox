@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AppSettings } from '../shared/types';
+import type { AppSettings, MediaInfo } from '../shared/types';
 import { renderBar, BAR_STYLES, type BarStyle } from '../shared/progressBar';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 
@@ -13,8 +13,11 @@ import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayou
 export function SpotifyPanel(props: {
   settings: AppSettings;
   onPersist: (s: AppSettings) => void;
+  /** Maison: show the song on a turning record above the settings.
+   *  Prism: the same hero with an album tile instead of the record. */
+  lux?: 'maison' | 'prism';
 }) {
-  const { settings, onPersist } = props;
+  const { settings, onPersist, lux } = props;
   const ll = settings.liveLyrics ?? { enabled: false };
   const lyricsOn = !!ll.enabled;
 
@@ -93,6 +96,7 @@ export function SpotifyPanel(props: {
 
   return (
     <div className="feat">
+      {lux && <NowPlayingHero tile={lux === 'prism'} />}
       <FeatureHead
         id="media"
         title="Now Playing"
@@ -208,5 +212,103 @@ export function SpotifyPanel(props: {
         </FeatSection>
       </FeatGrid>
     </div>
+  );
+}
+
+const mmss = (sec: number) =>
+  `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+/** Maison: the song playing right now on a turning record, with its
+ *  progress. Polls Windows Media Session while the page is open and moves
+ *  the bar on between polls. */
+function NowPlayingHero(props: { tile?: boolean }) {
+  const [media, setMedia] = useState<MediaInfo | null>(null);
+  const [gotAt, setGotAt] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    let cancelled = false;
+    const poll = () =>
+      void window.chatbox
+        .getMediaNow()
+        .then((m) => {
+          if (cancelled) return;
+          setMedia(m);
+          setGotAt(Date.now());
+        })
+        .catch(() => {});
+    poll();
+    const pollId = setInterval(poll, 3000);
+    const clockId = setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(pollId);
+      clearInterval(clockId);
+    };
+  }, []);
+
+  const has = !!media?.title;
+  const playing = has && !!media?.playing;
+  const dur = media?.duration ?? 0;
+  const pos = Math.min(dur, (media?.position ?? 0) + (playing ? (now - gotAt) / 1000 : 0));
+  const pct = dur > 0 ? `${((pos / dur) * 100).toFixed(2)}%` : '0%';
+  const sub = [media?.artist, media?.album].filter(Boolean).join(' · ');
+
+  return (
+    <section className="np-hero" aria-label="Now playing">
+      {props.tile ? (
+        // Prism: a frosted album tile, the artist in the serif, bars that
+        // move while the song plays.
+        <div className={`np-tile ${playing ? 'playing' : ''}`} aria-hidden="true">
+          <span className="np-tile-name">{has ? media!.artist || media!.title : '♪'}</span>
+          <span className="np-tile-bars">
+            {Array.from({ length: 12 }, (_, i) => (
+              <b key={i} style={{ animationDelay: `${(-0.11 * ((i * 7) % 12)).toFixed(2)}s` }} />
+            ))}
+          </span>
+        </div>
+      ) : (
+        <svg
+          className={`np-disc ${playing ? 'spin' : ''}`}
+          viewBox="0 0 120 120"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="np-gold" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#F3E3BA" />
+              <stop offset=".55" stopColor="#C9A96E" />
+              <stop offset="1" stopColor="#8F7444" />
+            </linearGradient>
+          </defs>
+          <circle className="np-vinyl" cx="60" cy="60" r="59" />
+          {[52, 46, 40, 34].map((r) => (
+            <circle key={r} className="np-groove" cx="60" cy="60" r={r} />
+          ))}
+          <path className="np-sheen" d="M60 4 A56 56 0 0 1 108 32" />
+          <circle cx="60" cy="60" r="22" fill="url(#np-gold)" />
+          <circle className="np-hole" cx="60" cy="60" r="2.5" />
+        </svg>
+      )}
+      <div className="np-info">
+        <p className="np-eyebrow">
+          {playing ? 'From Windows Media Session' : has ? 'Paused' : 'Waiting for music'}
+        </p>
+        <span className={`np-title ${has ? '' : 'empty'}`}>
+          {has ? media!.title : 'Nothing playing'}
+        </span>
+        <span className="np-sub">
+          {has ? sub || ' ' : 'Play a song in Spotify, YouTube Music, a browser or any media app.'}
+        </span>
+        {dur > 0 && (
+          <div className="np-progress">
+            <span className="mono">{mmss(pos)}</span>
+            <span className="np-track">
+              <span className="np-fill" style={{ width: pct }} />
+              <span className="np-knob" style={{ left: pct }} />
+            </span>
+            <span className="mono">{mmss(dur)}</span>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

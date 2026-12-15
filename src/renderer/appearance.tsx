@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, type CSSProperties } from 'react';
+import { Check } from 'lucide-react';
 import { THEMES, themeById } from './themes';
 import type { AppSettings, UiModes } from '../shared/types';
 
@@ -45,6 +46,8 @@ export function useAppearance(appearance: AppSettings['appearance']) {
     if (styleEl.textContent !== css) styleEl.textContent = css;
 
     root.dataset.themeDark = theme.dark ? '1' : '0';
+    // Lets a theme carry its own stylesheet (maison.css keys off this).
+    root.dataset.theme = theme.id;
 
     // Background layer is a fixed element we create once.
     let bg = document.getElementById('app-bg') as HTMLDivElement | null;
@@ -78,29 +81,78 @@ export function useUiModes(ui: UiModes) {
     r.dataset.oled = ui.oled ? '1' : '0';
     r.dataset.acrylic = ui.acrylic ? '1' : '0';
     r.dataset.minimal = ui.minimalUi ? '1' : '0';
+    r.dataset.aurora = ui.auroraMotion === false ? 'still' : 'drift';
   }, [ui]);
 }
 
-/** Grid of theme swatches. */
-export function ThemePicker(props: { current: string; onPick: (id: string) => void }) {
+/** Grid of theme swatches. `lux` (Maison) marks the chosen one with a tick. */
+export function ThemePicker(props: {
+  current: string;
+  onPick: (id: string) => void;
+  lux?: boolean;
+}) {
+  const currentId = themeById(props.current).id;
   return (
-    <div className="theme-grid">
+    <div className="theme-grid" role="radiogroup" aria-label="Theme">
       {THEMES.map((t) => (
         <button
           key={t.id}
-          className={`theme-card ${props.current === t.id ? 'on' : ''}`}
+          className={`theme-card ${currentId === t.id ? 'on' : ''}`}
           onClick={() => props.onPick(t.id)}
           title={t.name}
+          role="radio"
+          aria-checked={currentId === t.id}
         >
-          <div className="theme-swatch">
+          <div
+            className="theme-swatch"
+            style={
+              {
+                '--sw-1': t.preview[0],
+                '--sw-2': t.preview[1],
+                '--sw-3': t.preview[2],
+              } as CSSProperties
+            }
+          >
             {t.preview.map((c, i) => (
               <span key={i} style={{ background: c }} />
             ))}
           </div>
           <span className="theme-name">{t.name}</span>
+          {props.lux && currentId === t.id && (
+            <Check className="theme-tick" size={15} strokeWidth={1.75} aria-hidden />
+          )}
         </button>
       ))}
     </div>
+  );
+}
+
+/** Free-form CSS injected after the bundled styles, with a reset. */
+export function CustomCssEditor(props: {
+  appearance: AppSettings['appearance'];
+  onChange: (patch: Partial<AppSettings['appearance']>) => void;
+}) {
+  const css = props.appearance.customCss ?? '';
+  return (
+    <>
+      <textarea
+        className="msg-input mono"
+        style={{ height: 160, fontSize: 12 }}
+        placeholder=".phrase-btn { border-radius: 0; }"
+        value={css}
+        onChange={(e) => props.onChange({ customCss: e.target.value })}
+      />
+      <div className="row mt">
+        <button
+          className="btn ghost"
+          disabled={!css}
+          onClick={() => props.onChange({ customCss: '' })}
+        >
+          Reset CSS
+        </button>
+        <span className="small muted">{css.length} chars</span>
+      </div>
+    </>
   );
 }
 

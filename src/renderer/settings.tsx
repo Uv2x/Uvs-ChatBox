@@ -1,4 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  ArrowDown,
+  Check,
+  ChevronRight,
+  ListOrdered,
+  Minus,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import type { AppSettings, UiModes, UpdateStatus } from '../shared/types';
 import { orderedFeatures } from './featureList';
 import { FeatureIcon } from './icons';
@@ -102,6 +111,15 @@ function Toggle(props: {
   );
 }
 
+/** Maison wraps each settings tab in a card; other themes keep the flat page. */
+function Pane(props: { lux: boolean; children: ReactNode }) {
+  return props.lux ? (
+    <section className="set-card set-pane">{props.children}</section>
+  ) : (
+    <>{props.children}</>
+  );
+}
+
 /** One-line state for the Settings → Updates row. */
 function updateLabel(u: UpdateStatus | null): string {
   if (!u) return '—';
@@ -177,96 +195,276 @@ export function SettingsPanel(props: {
   const setWindowLayout = (l: WindowLayout) =>
     setUi({ launchMode: l === 'vr' ? 'vr' : 'desktop', compact: l === 'compact' });
 
-  return (
-    <div className="settings-panel">
-      {/* One group of settings at a time — it used to be one 9-screen page. */}
-      <div className="seg settings-groups">
-        {SETTINGS_GROUPS.map((g) => (
-          <button
-            key={g.id}
-            className={`seg-btn ${group === g.id ? 'on' : ''}`}
-            onClick={() => setGroup(g.id)}
-          >
-            {g.label}
-          </button>
-        ))}
+  // Maison and Prism share the card layout (each theme's stylesheet skins it).
+  const prism = settings.appearance.theme === 'prism';
+  const lux = settings.appearance.theme === 'maison' || prism;
+  const groupIndex = Math.max(
+    0,
+    SETTINGS_GROUPS.findIndex((g) => g.id === group),
+  );
+
+  // ---- General tab pieces (laid out flat, or in Maison cards) ----
+  const layoutSeg = (
+    <div className="seg">
+      {WINDOW_LAYOUTS.map((l) => (
+        <button
+          key={l.id}
+          className={`seg-btn ${windowLayout === l.id ? 'on' : ''}`}
+          onClick={() => setWindowLayout(l.id)}
+        >
+          {l.label}
+        </button>
+      ))}
+    </div>
+  );
+  const layoutHint = WINDOW_LAYOUTS.find((l) => l.id === windowLayout)?.hint;
+  const simpleToggle = (
+    <Toggle
+      label="Simple mode"
+      hint="Hides advanced features and extra panels — shows only the essentials"
+      checked={!!settings.simpleMode}
+      onChange={(v) =>
+        onPersist({ ...settings, simpleMode: v, ui: { ...settings.ui, minimalUi: v } })
+      }
+    />
+  );
+  const lookToggles = (
+    <>
+      <Toggle
+        label="OLED"
+        hint="Pure black, no glow"
+        checked={settings.ui.oled}
+        onChange={(v) => setUi({ oled: v })}
+      />
+      <Toggle
+        label="Acrylic blur"
+        hint="Frosted translucent panels"
+        checked={settings.ui.acrylic}
+        onChange={(v) => setUi({ acrylic: v })}
+      />
+      {prism && (
+        <Toggle
+          label="Aurora motion"
+          hint="The slow drifting light behind the glass"
+          checked={settings.ui.auroraMotion !== false}
+          onChange={(v) => setUi({ auroraMotion: v })}
+        />
+      )}
+    </>
+  );
+  const controlToggles = (
+    <>
+      <Toggle
+        label="Show the connection monitor"
+        hint="Live list of OSC messages coming from VRChat"
+        checked={settings.featureToggles.connectionMonitor !== false}
+        onChange={(v) => setToggle('connectionMonitor', v)}
+      />
+      <Toggle
+        label="Show action history"
+        hint="Recent sends, with Undo"
+        checked={settings.featureToggles.history !== false}
+        onChange={(v) => setToggle('history', v)}
+      />
+    </>
+  );
+
+  // ---- Backup tab pieces ----
+  const whatsNewBtn = onShowWhatsNew && (
+    <button className={`btn ghost ${lux ? '' : 'tiny'}`} onClick={onShowWhatsNew}>
+      {lux ? "What's new" : "🆕 What's new"}
+    </button>
+  );
+  const updateActions = update?.downloading ? (
+    <div className="update-progress grow">
+      <div style={{ width: `${update.percent ?? 0}%` }} />
+    </div>
+  ) : update?.downloaded ? (
+    <button
+      className={`btn primary ${lux ? '' : 'tiny'}`}
+      onClick={() => void window.chatbox.installUpdate()}
+    >
+      Restart to update
+    </button>
+  ) : (
+    <>
+      <button
+        className={`btn ${lux ? 'secondary' : 'ghost tiny'}`}
+        disabled={update?.checking}
+        onClick={async () => {
+          const u = await window.chatbox.checkUpdate();
+          setUpdate(u);
+          flash(u.available ? `Update v${u.latestVersion} available` : (u.error ?? 'Up to date'));
+        }}
+      >
+        {lux && update?.checking ? 'Checking…' : 'Check now'}
+      </button>
+      {update?.available && (
+        <button
+          className={`btn primary ${lux ? '' : 'tiny'}`}
+          onClick={async () => {
+            const ok = await window.chatbox.applyUpdate();
+            if (!ok) flash('Download failed — try again');
+          }}
+        >
+          Download v{update.latestVersion}
+        </button>
+      )}
+    </>
+  );
+  const updState = !update
+    ? 'idle'
+    : update.error
+      ? 'err'
+      : update.downloaded || update.available
+        ? 'new'
+        : update.checking || update.downloading
+          ? 'busy'
+          : 'ok';
+  const backupButtons = (
+    <div className="row">
+      <button className="btn ghost" onClick={exportNow}>
+        {lux ? 'Export' : '⬇ Export settings'}
+      </button>
+      <button className="btn ghost" onClick={importNow}>
+        {lux ? 'Import' : '⬆ Import settings'}
+      </button>
+    </div>
+  );
+  const dangerZone = (
+    <>
+      <h3 className="ctl-h">Danger Zone</h3>
+      <p className="set-hint">
+        Reset everything to factory defaults — every toggle, status, pin, saved message, theme, and
+        feature setting. Your current config is backed up first (see the Backups list above), so
+        this is recoverable.
+      </p>
+      <div className="row">
+        <button className="btn danger" onClick={resetAll}>
+          ⟲ Reset all settings
+        </button>
       </div>
+    </>
+  );
 
-      {group === 'general' && (
-        <>
-          {/* Window layout — one choice instead of separate Launch Mode and
-          Compact switches (both made the window stay on top). */}
-          <h3 className="ctl-h">Window Layout</h3>
-          <div className="seg">
-            {WINDOW_LAYOUTS.map((l) => (
-              <button
-                key={l.id}
-                className={`seg-btn ${windowLayout === l.id ? 'on' : ''}`}
-                onClick={() => setWindowLayout(l.id)}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-          <p className="set-hint mt">{WINDOW_LAYOUTS.find((l) => l.id === windowLayout)?.hint}</p>
-          <Toggle
-            label="Simple mode"
-            hint="Hides advanced features and extra panels — shows only the essentials"
-            checked={!!settings.simpleMode}
-            onChange={(v) =>
-              onPersist({ ...settings, simpleMode: v, ui: { ...settings.ui, minimalUi: v } })
-            }
-          />
-
-          <h3 className="ctl-h">Look</h3>
-          <Toggle
-            label="OLED"
-            hint="Pure black, no glow"
-            checked={settings.ui.oled}
-            onChange={(v) => setUi({ oled: v })}
-          />
-          <Toggle
-            label="Acrylic blur"
-            hint="Frosted translucent panels"
-            checked={settings.ui.acrylic}
-            onChange={(v) => setUi({ acrylic: v })}
-          />
-
-          {/* Feature order — reorder the Features sidebar list. */}
-          <h3 className="ctl-h">Feature Order</h3>
-          <details className="set-details">
-            <summary className="set-hint">
-              Change the order of the Features list in the sidebar
-            </summary>
-            <FeatureOrderEditor settings={settings} onPersist={onPersist} />
-          </details>
-
-          {/* Optional panels on the Control tab */}
-          <h3 className="ctl-h">Control Tab</h3>
-          <Toggle
-            label="Show the connection monitor"
-            hint="Live list of OSC messages coming from VRChat"
-            checked={settings.featureToggles.connectionMonitor !== false}
-            onChange={(v) => setToggle('connectionMonitor', v)}
-          />
-          <Toggle
-            label="Show action history"
-            hint="Recent sends, with Undo"
-            checked={settings.featureToggles.history !== false}
-            onChange={(v) => setToggle('history', v)}
-          />
-
-          <h3 className="ctl-h">Welcome Tour</h3>
-          <div className="row">
-            <button className="btn ghost" onClick={() => onShowTour?.()}>
-              Show the welcome tour again
+  return (
+    <div className={`settings-panel${lux ? ' set-lux' : ''}`}>
+      {/* One group of settings at a time — it used to be one 9-screen page. */}
+      {lux ? (
+        // Maison: underline tabs with a gold bar that slides to the chosen one.
+        <div
+          className="settings-groups set-tabs"
+          role="tablist"
+          aria-label="Settings sections"
+          style={{ '--tab-i': groupIndex, '--tab-n': SETTINGS_GROUPS.length } as CSSProperties}
+        >
+          {SETTINGS_GROUPS.map((g) => (
+            <button
+              key={g.id}
+              role="tab"
+              aria-selected={group === g.id}
+              className={`set-tab ${group === g.id ? 'on' : ''}`}
+              onClick={() => setGroup(g.id)}
+            >
+              {g.label}
             </button>
-          </div>
-        </>
+          ))}
+          <span className="set-tab-bar" aria-hidden />
+        </div>
+      ) : (
+        <div className="seg settings-groups">
+          {SETTINGS_GROUPS.map((g) => (
+            <button
+              key={g.id}
+              className={`seg-btn ${group === g.id ? 'on' : ''}`}
+              onClick={() => setGroup(g.id)}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
       )}
 
+      {group === 'general' &&
+        (lux ? (
+          <div className="set-cards" key="general">
+            <div className="set-col">
+              <section className="set-card set-hair">
+                <p className="set-eyebrow">Window layout</p>
+                {layoutSeg}
+                <p className="set-hint">{layoutHint}</p>
+                <div className="set-sep">{simpleToggle}</div>
+              </section>
+              <section className="set-card">
+                <p className="set-eyebrow">Look</p>
+                {lookToggles}
+              </section>
+            </div>
+            <div className="set-col">
+              <section className="set-card">
+                <p className="set-eyebrow">Control tab</p>
+                {controlToggles}
+              </section>
+              <section className="set-card set-link-card">
+                <details className="set-details">
+                  <summary className="set-link">
+                    <ListOrdered size={16} strokeWidth={1.5} aria-hidden />
+                    <span>
+                      <b>Feature order</b>
+                      <small>Change the order of Features in the sidebar.</small>
+                    </span>
+                  </summary>
+                  <FeatureOrderEditor settings={settings} onPersist={onPersist} />
+                </details>
+              </section>
+              <section className="set-card set-link-card">
+                <button className="set-link" onClick={() => onShowTour?.()}>
+                  <Sparkles size={16} strokeWidth={1.5} aria-hidden />
+                  <span>
+                    <b>Welcome tour</b>
+                    <small>Walk through the app again.</small>
+                  </span>
+                  <ChevronRight size={15} strokeWidth={1.5} aria-hidden />
+                </button>
+              </section>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Window layout — one choice instead of separate Launch Mode and
+            Compact switches (both made the window stay on top). */}
+            <h3 className="ctl-h">Window Layout</h3>
+            {layoutSeg}
+            <p className="set-hint mt">{layoutHint}</p>
+            {simpleToggle}
+
+            <h3 className="ctl-h">Look</h3>
+            {lookToggles}
+
+            {/* Feature order — reorder the Features sidebar list. */}
+            <h3 className="ctl-h">Feature Order</h3>
+            <details className="set-details">
+              <summary className="set-hint">
+                Change the order of the Features list in the sidebar
+              </summary>
+              <FeatureOrderEditor settings={settings} onPersist={onPersist} />
+            </details>
+
+            {/* Optional panels on the Control tab */}
+            <h3 className="ctl-h">Control Tab</h3>
+            {controlToggles}
+
+            <h3 className="ctl-h">Welcome Tour</h3>
+            <div className="row">
+              <button className="btn ghost" onClick={() => onShowTour?.()}>
+                Show the welcome tour again
+              </button>
+            </div>
+          </>
+        ))}
+
       {group === 'chatbox' && (
-        <>
+        <Pane lux={lux} key="chatbox">
           {/* How often the live chatbox line refreshes (was under Connection). */}
           <h3 className="ctl-h">Update Speed</h3>
           <label className="set-num-row">
@@ -545,11 +743,11 @@ export function SettingsPanel(props: {
               />
             </label>
           </div>
-        </>
+        </Pane>
       )}
 
       {group === 'background' && (
-        <>
+        <Pane lux={lux} key="background">
           {/* Background operation — tray + auto-launch. */}
           <h3 className="ctl-h">Background Operation</h3>
           <Toggle
@@ -596,11 +794,11 @@ export function SettingsPanel(props: {
             }
           />
           {settings.vrchatLog?.enabled && <VrchatLogPreview />}
-        </>
+        </Pane>
       )}
 
       {group === 'ai' && (
-        <>
+        <Pane lux={lux} key="ai">
           {/* ============================================================
           AI (Anthropic / Claude) integration. OFF by default — the
           user pastes an API key and picks a model, then per-feature
@@ -687,100 +885,92 @@ export function SettingsPanel(props: {
               </div>
             </>
           )}
-        </>
+        </Pane>
       )}
 
-      {group === 'backup' && (
-        <>
-          {/* Updater */}
-          <h3 className="ctl-h">Updates</h3>
-          <div className="updater">
-            <span className="set-hint">
-              Version {update?.currentVersion || '—'} · {updateLabel(update)}
-            </span>
-            {onShowWhatsNew && (
-              <button className="btn ghost tiny" onClick={onShowWhatsNew}>
-                🆕 What&apos;s new
-              </button>
-            )}
-            {update?.downloading ? (
-              <div className="update-progress grow">
-                <div style={{ width: `${update.percent ?? 0}%` }} />
-              </div>
-            ) : update?.downloaded ? (
-              <button
-                className="btn primary tiny"
-                onClick={() => void window.chatbox.installUpdate()}
-              >
-                Restart to update
-              </button>
-            ) : (
-              <>
-                <button
-                  className="btn ghost tiny"
-                  disabled={update?.checking}
-                  onClick={async () => {
-                    const u = await window.chatbox.checkUpdate();
-                    setUpdate(u);
-                    flash(
-                      u.available
-                        ? `Update v${u.latestVersion} available`
-                        : (u.error ?? 'Up to date'),
-                    );
-                  }}
-                >
-                  Check now
-                </button>
-                {update?.available && (
-                  <button
-                    className="btn primary tiny"
-                    onClick={async () => {
-                      const ok = await window.chatbox.applyUpdate();
-                      if (!ok) flash('Download failed — try again');
-                    }}
-                  >
-                    Download v{update.latestVersion}
-                  </button>
-                )}
-              </>
-            )}
+      {group === 'backup' &&
+        (lux ? (
+          <div className="set-stack" key="backup">
+            <div className="set-cards">
+              <section className="set-card set-hair set-update">
+                <p className="set-eyebrow">Updates</p>
+                <div className="upd-row">
+                  <span className={`upd-ring ${updState}`} aria-hidden>
+                    <svg viewBox="0 0 64 64">
+                      <circle className="upd-ring-bg" cx="32" cy="32" r="30" />
+                      <circle className="upd-ring-arc" cx="32" cy="32" r="24" />
+                    </svg>
+                    {updState === 'new' ? (
+                      <ArrowDown size={18} strokeWidth={1.5} />
+                    ) : updState === 'busy' ? (
+                      <RefreshCw size={17} strokeWidth={1.5} />
+                    ) : updState === 'err' || updState === 'idle' ? (
+                      <Minus size={18} strokeWidth={1.5} />
+                    ) : (
+                      <Check size={18} strokeWidth={1.5} />
+                    )}
+                  </span>
+                  <span className="upd-text">
+                    <span className="upd-ver">
+                      Version <em>{update?.currentVersion || '—'}</em>
+                    </span>
+                    <span className="upd-state">
+                      <span className={`upd-dot ${updState}`} />
+                      {updateLabel(update)}
+                    </span>
+                  </span>
+                </div>
+                <div className="row upd-actions">
+                  {updateActions}
+                  {whatsNewBtn}
+                </div>
+              </section>
+              <section className="set-card">
+                <p className="set-eyebrow">Backup</p>
+                <p className="set-hint">
+                  Save your settings, presets and schedules to a file, or bring them back on another
+                  PC. Import replaces everything, so export first.
+                </p>
+                {backupButtons}
+              </section>
+            </div>
+            <section className="set-card">
+              <p className="set-eyebrow">Snapshots</p>
+              <BackupsList settings={settings} flash={flash} />
+            </section>
+            <section className="set-card set-danger">{dangerZone}</section>
           </div>
-          <h3 className="ctl-h">Settings Backup</h3>
-          <p className="set-hint">
-            Export saves your current configuration as a JSON file. Import replaces all settings
-            with the contents of a JSON file — make sure to back up first.
-          </p>
-          <div className="row">
-            <button className="btn ghost" onClick={exportNow}>
-              ⬇ Export settings
-            </button>
-            <button className="btn ghost" onClick={importNow}>
-              ⬆ Import settings
-            </button>
-          </div>
+        ) : (
+          <>
+            {/* Updater */}
+            <h3 className="ctl-h">Updates</h3>
+            <div className="updater">
+              <span className="set-hint">
+                Version {update?.currentVersion || '—'} · {updateLabel(update)}
+              </span>
+              {whatsNewBtn}
+              {updateActions}
+            </div>
 
-          {/* Auto-snapshots. Every save writes a timestamped JSON to
-          %APPDATA%\osc-chatbox\backups\. Latest 20 are kept; older ones
-          are pruned. Pick one and click Restore to roll back without
-          having to re-import a manual export. */}
-          <BackupsList settings={settings} flash={flash} />
+            <h3 className="ctl-h">Settings Backup</h3>
+            <p className="set-hint">
+              Export saves your current configuration as a JSON file. Import replaces all settings
+              with the contents of a JSON file — make sure to back up first.
+            </p>
+            {backupButtons}
 
-          {/* Danger zone — factory reset. Wipes settings.json to defaults and
-          hard-resets the engine's runtime pins/status. A pre-reset backup is
-          written first (appears in the Backups list), so it's recoverable. */}
-          <h3 className="ctl-h">Danger Zone</h3>
-          <p className="set-hint">
-            Reset everything to factory defaults — every toggle, status, pin, saved message, theme,
-            and feature setting. Your current config is backed up first (see the Backups list
-            above), so this is recoverable.
-          </p>
-          <div className="row">
-            <button className="btn danger" onClick={resetAll}>
-              ⟲ Reset all settings
-            </button>
-          </div>
-        </>
-      )}
+            {/* Auto-snapshots. Every save writes a timestamped JSON to
+            %APPDATA%\osc-chatbox\backups\. Latest 20 are kept; older ones
+            are pruned. Pick one and click Restore to roll back without
+            having to re-import a manual export. */}
+            <BackupsList settings={settings} flash={flash} />
+
+            {/* Danger zone — factory reset. Wipes settings.json to defaults and
+            hard-resets the engine's runtime pins/status. A pre-reset backup is
+            written first (appears in the Backups list), so it's recoverable. */}
+            {dangerZone}
+          </>
+        ))}
     </div>
   );
 }

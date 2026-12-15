@@ -13,6 +13,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.8',
+    date: '2026-12-15',
+    changes: [
+      '🔮 New Prism theme: frosted glass over a slowly moving aurora, with a floating menu bar. You can turn off Aurora motion in Settings.',
+      '🥂 New Maison theme: warm black with brushed gold and a soft film grain, and its own layout for Control, Status, Now Playing and Settings.',
+      '🧹 Fewer look-alike themes: Midnight Ink, Paper, Royal, Cyber Lime, Vaporwave, VRCOSC Dark and VRCOSC Light are gone. If you used one, the app switches you to the closest theme that is left.',
+    ],
+  },
+  {
     version: '1.1.7',
     date: '2026-12-14',
     changes: [

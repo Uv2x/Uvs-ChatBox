@@ -188,6 +188,8 @@ export interface UiModes {
   oled: boolean; // pure-black, low glow
   acrylic: boolean; // transparent/blur window
   minimalUi: boolean; // hide non-essential chrome
+  /** Prism theme: the slow drifting aurora behind the glass. Undefined = on. */
+  auroraMotion?: boolean;
   /** When true, closing the window hides it to the system tray instead of
    *  quitting the app. Right-click the tray icon to fully quit. */
   closeToTray: boolean;

@@ -216,6 +216,19 @@ body {
   .sb-item.on::before {
     left: -8px;
   }
+  /* icon rail: the Features sub-items sit centred under it, no indent */
+  .sb-caret {
+    display: none;
+  }
+  .sb-sub {
+    margin: 2px 0 6px;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .sb-sub-item {
+    justify-content: center;
+    padding: 0;
+  }
 }
 
 /* ---- top bar + status bar ---- */
@@ -275,6 +288,7 @@ body {
   color: var(--danger);
 }
 .statusbar {
+  align-items: center;
   min-height: 30px;
   padding: 0 28px;
   background: var(--bg-2);
@@ -328,11 +342,24 @@ body {
 .clip-row,
 .manual-pin-row,
 .pin-cycle-row,
+.pin-row,
 .afk-live {
   background: var(--bg-2);
   border: 0;
   border-radius: var(--radius-m);
   box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+/* "In the cycle": plain rows in the theme's colours (was a fixed teal). */
+.pin-list {
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.pin-row {
+  margin: 0;
+  padding: 6px 8px 6px 14px;
 }
 .set-hint,
 .small.muted,
@@ -1014,6 +1041,10 @@ input[type='checkbox']:disabled {
   font: 500 13px/1 var(--font-ui);
   letter-spacing: 0;
   color: var(--muted);
+}
+/* compact window: no room for "Features /" — the rail shows where you are */
+:root[data-compact='1'] .page-title .crumb {
+  display: none;
 }
 .statusbar .status-text {
   display: inline-flex;

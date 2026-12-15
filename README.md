@@ -10,7 +10,7 @@ anything you type — kept fresh while you play.
   <img src="docs/screenshots/control.png" alt="Uv's Chat Box: the Control screen in the Noir theme" width="900">
 </p>
 
-| Now Playing | Status | 15 themes |
+| Now Playing | Status | 10 themes |
 | --- | --- | --- |
 | ![Now Playing page](docs/screenshots/now-playing.png) | ![Status tab](docs/screenshots/status.png) | ![Theme picker in Ivory](docs/screenshots/themes.png) |
 
@@ -44,7 +44,7 @@ anything you type — kept fresh while you play.
   Anthropic API key (stored only on your PC).
 - SteamVR overlay (dashboard or wrist), in-headset notifications, and
   auto-start when VRChat launches.
-- Discord Rich Presence, 15 themes (including Noir and its light twin Ivory) plus a theme editor
+- Discord Rich Presence, 10 themes (including Noir, its light twin Ivory, Maison and Prism) plus a theme editor
   and custom backgrounds.
 
 **Your VRChat sessions** (read from VRChat's log on this PC — no login)

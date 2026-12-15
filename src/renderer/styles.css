@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&family=Space+Mono:wght@400;700&family=Orbitron:wght@500;600;700;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600;700;800&family=Instrument+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Orbitron:wght@500;600;700;900&display=swap');
 
 :root {
   --bg: #0d0b14;
@@ -1511,9 +1511,12 @@ body::before {
 /* Theme picker grid */
 .theme-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 8px;
+}
+:root[data-compact='1'] .theme-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .theme-card {
   display: flex;
@@ -1941,7 +1944,7 @@ body::before {
   gap: 22px;
 }
 
-/* Light theme (Paper) tweaks so contrast holds. */
+/* Light theme (Ivory) tweaks so contrast holds. */
 /* Note: a .preview light-theme override already lives above at line 611
  * (set to #f8fafc / teal). The duplicate dark "Paper" override here was
  * conflicting with the transparent-preview bubble — removed. */
@@ -2428,7 +2431,7 @@ body::before {
   margin-left: 8px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(255,255,255,0.06);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--muted);
   vertical-align: middle;
 }
@@ -2447,8 +2450,8 @@ body::before {
 .pin-cycle-row {
   margin-top: 8px;
   padding: 6px 10px;
-  background: rgba(255,255,255,0.03);
-  border: 1px dashed var(--line, rgba(255,255,255,0.08));
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--line, rgba(255, 255, 255, 0.08));
   border-radius: 6px;
   display: flex;
   gap: 14px;
@@ -2473,8 +2476,8 @@ body::before {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: rgba(255,255,255,0.04);
-  border: 1px solid var(--line, rgba(255,255,255,0.08));
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
   border-radius: 6px;
   padding: 4px 8px;
 }
@@ -2504,8 +2507,8 @@ body::before {
 .bar-preview {
   margin-top: 8px;
   padding: 8px 12px;
-  background: rgba(0,0,0,0.35);
-  border: 1px solid var(--line, rgba(255,255,255,0.1));
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
   border-radius: 12px;
   font-size: 13px;
   white-space: nowrap;
@@ -2860,7 +2863,6 @@ input[type='range'] {
   border-radius: var(--radius-m);
   box-shadow: var(--shadow-1);
 }
-
 
 /* ============================================================
    OBSIDIAN — premium dark dashboard look.
@@ -3367,8 +3369,14 @@ textarea:focus,
   flex-shrink: 0;
 }
 @keyframes sub-open {
-  from { opacity: 0; transform: translateY(-4px); }
-  to   { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .sb-sub-item {
   display: flex;
@@ -3385,7 +3393,10 @@ textarea:focus,
   font-weight: 500;
   cursor: pointer;
   text-align: left;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
 }
 .sb-sub-item .sb-icon {
   font-size: 13px;
@@ -3611,7 +3622,10 @@ textarea:focus,
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
 }
 .token-chip:hover {
   background: color-mix(in srgb, var(--text) 5%, transparent);

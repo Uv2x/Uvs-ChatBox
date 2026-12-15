@@ -5,7 +5,7 @@
 // broadcasting" lives on its own page.
 
 import { useEffect, useState } from 'react';
-import type { AppSettings, AppState } from '../shared/types';
+import type { AppSettings, AppState, PinnedItem } from '../shared/types';
 import { Repeat } from 'lucide-react';
 import { ScheduledStatusPanel } from './vrcoscPanels2';
 import { Check } from './featureLayout';
@@ -14,8 +14,11 @@ export function StatusTab(props: {
   settings: AppSettings;
   onPersist: (s: AppSettings) => void;
   flash: (m: string) => void;
+  /** Maison layout: a "Now cycling" card with Keep alive beside it. Needs
+   *  the live flag and the chatbox preview to tell which pin is showing. */
+  lux?: { live: boolean; preview: string };
 }) {
-  const { settings, onPersist, flash } = props;
+  const { settings, onPersist, flash, lux } = props;
   const [state, setState] = useState<AppState | null>(null);
 
   useEffect(() => {
@@ -58,18 +61,87 @@ export function StatusTab(props: {
   const rotate = settings.pinRotate !== false;
   const inCycle = state?.pinnedItems ?? [];
 
+  const keepAliveInput = (
+    <input
+      type="number"
+      min={4}
+      max={60}
+      aria-label="Re-send every (seconds)"
+      value={settings.refreshLoop.intervalSec}
+      onChange={(e) =>
+        onPersist({
+          ...settings,
+          refreshLoop: {
+            ...settings.refreshLoop,
+            intervalSec: Math.max(4, Number(e.target.value)),
+          },
+        })
+      }
+    />
+  );
+  const keepAliveSwitch = (
+    <label className="switch" title="Keep alive">
+      <input
+        type="checkbox"
+        aria-label="Keep alive"
+        checked={settings.refreshLoop.enabled}
+        onChange={(e) =>
+          onPersist({
+            ...settings,
+            refreshLoop: { ...settings.refreshLoop, enabled: e.target.checked },
+          })
+        }
+      />
+      <span className="slider" />
+    </label>
+  );
+
   return (
-    <div className="status-page">
+    <div className={`status-page${lux ? ' st-lux' : ''}`}>
+      {lux && (
+        <div className="st-top">
+          <NowCycling
+            items={inCycle}
+            settings={settings}
+            live={lux.live}
+            preview={lux.preview}
+            rotate={rotate}
+            pinned={pinnedStatusCount}
+            max={statusMax}
+          />
+          <section className="feat st-card st-keep">
+            <div className="st-row">
+              <div className="grow">
+                <h3 className="st-h">Keep alive</h3>
+                <p className="small muted">Re-send so it never fades.</p>
+              </div>
+              {keepAliveSwitch}
+            </div>
+            <label className="inline-num">
+              Every
+              {keepAliveInput}
+              seconds
+            </label>
+          </section>
+        </div>
+      )}
+
       {/* Status presets — click to pin (joins the cycle), click again to
           remove. Capped at pinStatusMax. */}
       <section className="feat st-card">
         <div className="st-head">
           <h3 className="st-h">Status presets</h3>
-          <span className="pin-counter" title="Pinned statuses / cap">
-            {pinnedStatusCount} / {statusMax} pinned
-          </span>
+          {!lux && (
+            <span className="pin-counter" title="Pinned statuses / cap">
+              {pinnedStatusCount} / {statusMax} pinned
+            </span>
+          )}
           <span className="grow" />
-          <span className="small muted">Click to pin. Pinned statuses join the live cycle.</span>
+          <span className="small muted">
+            {lux
+              ? 'Tap to pin. Pinned statuses take turns in the live cycle.'
+              : 'Click to pin. Pinned statuses join the live cycle.'}
+          </span>
         </div>
         <div className="status-row">
           {settings.statuses.map((s) => {
@@ -258,49 +330,22 @@ export function StatusTab(props: {
 
         <div className="st-col">
           {/* Keep-alive — re-send the last message so VRChat's ~20 s
-              auto-clear never blanks the chatbox. */}
-          <section className="feat st-card">
-            <div className="st-row">
-              <div className="grow">
-                <h3 className="st-h">Keep alive</h3>
-                <p className="small muted">Re-send the last message so it never fades.</p>
+              auto-clear never blanks the chatbox. Maison shows it up top. */}
+          {!lux && (
+            <section className="feat st-card">
+              <div className="st-row">
+                <div className="grow">
+                  <h3 className="st-h">Keep alive</h3>
+                  <p className="small muted">Re-send the last message so it never fades.</p>
+                </div>
+                <label className="inline-num">
+                  {keepAliveInput}
+                  sec
+                </label>
+                {keepAliveSwitch}
               </div>
-              <label className="inline-num">
-                <input
-                  type="number"
-                  min={4}
-                  max={60}
-                  aria-label="Re-send every (seconds)"
-                  value={settings.refreshLoop.intervalSec}
-                  onChange={(e) =>
-                    onPersist({
-                      ...settings,
-                      refreshLoop: {
-                        ...settings.refreshLoop,
-                        intervalSec: Math.max(4, Number(e.target.value)),
-                      },
-                    })
-                  }
-                />
-                sec
-              </label>
-              <label className="switch" title="Keep alive">
-                <input
-                  type="checkbox"
-                  aria-label="Keep alive"
-                  checked={settings.refreshLoop.enabled}
-                  onChange={(e) =>
-                    onPersist({
-                      ...settings,
-                      refreshLoop: { ...settings.refreshLoop, enabled: e.target.checked },
-                    })
-                  }
-                />
-                <span className="slider" />
-              </label>
-            </div>
-          </section>
-
+            </section>
+          )}
           {/* Time-of-day scheduled statuses. */}
           <ScheduledStatusPanel settings={settings} onPersist={onPersist} />
         </div>
@@ -325,4 +370,63 @@ function labelForKey(key: string, settings: AppSettings): string {
     return p ? `⚡ ${p.label}` : key;
   }
   return key;
+}
+
+/** Maison: the pinned item on air now, large, with a bar that fills over the
+ *  cycle interval. The main process owns the rotation, so the current item
+ *  is the pin whose text is in the chatbox preview. */
+function NowCycling(props: {
+  items: PinnedItem[];
+  settings: AppSettings;
+  live: boolean;
+  preview: string;
+  rotate: boolean;
+  pinned: number;
+  max: number;
+}) {
+  const { items, settings, live, preview, rotate, pinned, max } = props;
+  const n = items.length;
+  const found = live && preview ? items.findIndex((p) => p.text && preview.includes(p.text)) : -1;
+  const idx = Math.max(0, found);
+  const item = items[idx];
+  let icon = '';
+  let word = 'Nothing pinned';
+  if (item?.key.startsWith('status:')) {
+    const st = settings.statuses.find((x) => x.id === item.key.slice('status:'.length));
+    icon = st?.icon ?? '';
+    word = st?.label ?? item.text;
+  } else if (item) {
+    word = item.text;
+  }
+  const eyebrow =
+    n === 0
+      ? 'Now cycling'
+      : !live
+        ? `Cycle · starts when live · ${n} in it`
+        : rotate && n > 1
+          ? `Now cycling · ${idx + 1} of ${n}`
+          : 'Now showing';
+  const running = live && rotate && n > 1;
+  const sec = Math.max(2, settings.pinRotateSec ?? 5);
+  return (
+    <section className="feat st-card st-now">
+      <div className="st-now-main">
+        <p className="st-now-eyebrow">{eyebrow}</p>
+        <p className={`st-now-word ${item ? '' : 'empty'}`} title={item?.text}>
+          {icon && <span className="st-now-icon">{icon}</span>}
+          <span className="st-now-text">{word}</span>
+        </p>
+        <span className="st-now-track">
+          <span
+            key={`${idx}-${found}`}
+            className={`st-now-fill ${running ? 'run' : live && n ? 'full' : ''}`}
+            style={running ? { animationDuration: `${sec}s` } : undefined}
+          />
+        </span>
+      </div>
+      <span className="pin-counter" title="Pinned statuses / cap">
+        {pinned} / {max} pinned
+      </span>
+    </section>
+  );
 }

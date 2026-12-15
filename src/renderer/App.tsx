@@ -10,8 +10,22 @@ import type {
 } from '../shared/types';
 import type { LiveUpdatePayload } from './global';
 import { OscManagerMax } from './constants';
-import { LobbyHud, TelemetryPanel, AudioIndicator, StatusStrip } from './widgets';
-import { useAppearance, useUiModes, ThemePicker, BackgroundPicker } from './appearance';
+import {
+  LobbyHud,
+  OrbCard,
+  TelemetryPanel,
+  TelemetryCard,
+  AudioIndicator,
+  StatusStrip,
+  usePaused,
+} from './widgets';
+import {
+  useAppearance,
+  useUiModes,
+  ThemePicker,
+  BackgroundPicker,
+  CustomCssEditor,
+} from './appearance';
 import { ControlPanel } from './control';
 import { SettingsPanel } from './settings';
 import { PersonaPanel } from './personaPanel';
@@ -19,6 +33,7 @@ import { AfkPanel } from './afkPanel';
 import { SpotifyPanel } from './spotifyPanel';
 import { OnboardingTour } from './onboarding';
 import { ThemeEditor } from './themeEditor';
+import { THEMES, themeById } from './themes';
 import logoUrl from './assets/logo.png';
 import { EmojiPicker } from './emojiPicker';
 import { orderedFeatures as computeOrderedFeatures } from './featureList';
@@ -41,6 +56,7 @@ import { MotionSoundsPanel } from './motionPanel';
 import { useMotionSounds } from './motionSounds';
 import { NavIcon, FeatureIcon } from './icons';
 import {
+  ArrowRight,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -196,6 +212,19 @@ function ReachabilityTest(props: { ip: string }) {
   );
 }
 
+/** Page title text whose last word is wrapped in <em> when there are two or
+ *  more words ("Now <em>Playing</em>"). Only Maison styles the <em>. */
+function TitleWords(props: { text: string }) {
+  const cut = props.text.lastIndexOf(' ');
+  if (cut <= 0) return <>{props.text}</>;
+  return (
+    <>
+      {props.text.slice(0, cut + 1)}
+      <em>{props.text.slice(cut + 1)}</em>
+    </>
+  );
+}
+
 export function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [manualText, setManualText] = useState('');
@@ -322,6 +351,13 @@ export function App() {
       flashTimer.current = null;
     }, 2500);
   }, []);
+
+  // Pause-all flag for the Pause button in the Maison hero.
+  const [paused, flipPaused] = usePaused();
+  const togglePaused = async () => {
+    const next = await flipPaused();
+    flash(next ? '⏸ All sending paused' : '▶ Sending resumed');
+  };
 
   // Speech-to-text event subscription. Each recognized phrase is appended to
   // the manual textarea. If the user has enabled the `autoSendDictation`
@@ -454,6 +490,26 @@ export function App() {
     },
   );
 
+  // Prism: the feature list is a glass flyout beside the nav pill, so it
+  // closes on Escape or a click anywhere else (other themes keep it docked).
+  const prismTheme = settings?.appearance.theme === 'prism';
+  useEffect(() => {
+    if (!prismTheme || !featuresOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.closest?.('.sb-sub, .sb-feat-toggle')) setFeaturesOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFeaturesOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [prismTheme, featuresOpen]);
+
   if (!settings) return <div className="boot">Initializing OSC core…</div>;
 
   const updateOsc = (patch: Partial<AppSettings['osc']>) =>
@@ -582,6 +638,39 @@ export function App() {
   // (an emoji uses 2).
   const charCount = manualText.length;
 
+  // Maison has its own Control layout (watch-dial hero, cards, right column).
+  const maison = settings.appearance.theme === 'maison';
+  // Prism has its own Control layout too; its other pages reuse Maison's
+  // card layouts (prism.css restyles them), so `lux` covers both.
+  const prism = prismTheme;
+  const lux = maison || prism;
+  const minimal = !!settings.ui?.minimalUi;
+
+  // The dictation button (Windows speech recognition); every Control layout uses it.
+  const micButton = (
+    <button
+      className={`btn mic ${sttState === 'listening' ? 'on' : ''} ${sttState === 'starting' ? 'pending' : ''} ${sttState === 'error' ? 'err' : ''}`}
+      onClick={toggleDictation}
+      title={
+        sttState === 'listening'
+          ? 'Stop dictation'
+          : sttState === 'starting'
+            ? 'Starting microphone…'
+            : sttState === 'error'
+              ? `STT error: ${sttError}`
+              : 'Start dictation (Windows speech recognition)'
+      }
+    >
+      {sttState === 'listening' ? (
+        '● REC'
+      ) : sttState === 'starting' ? (
+        '…'
+      ) : (
+        <Mic size={16} strokeWidth={1.5} aria-label="Dictate" />
+      )}
+    </button>
+  );
+
   /** Render the chatbox-module bar at the top of a feature panel. Combines
    *  the on/off switch, reorder arrows, and template editor that used to
    *  live on the dedicated Modules tab. Returns null for features that
@@ -596,6 +685,13 @@ export function App() {
 
   return (
     <div className="app shell">
+      {prism && (
+        <div className="pz-aurora" aria-hidden="true">
+          <span className="pz-blob b1" />
+          <span className="pz-blob b2" />
+          <span className="pz-blob b3" />
+        </div>
+      )}
       {/* Persistent left sidebar: brand on top, nav in the middle, utility
           actions pinned to the bottom. Pure re-organization of the former
           top-tab row — every tab is still here, nothing removed. */}
@@ -629,8 +725,9 @@ export function App() {
           {!settings.simpleMode && (
             <>
               <button
-                className={`sb-item ${tab === 'features' ? 'on' : ''}`}
+                className={`sb-item sb-feat-toggle ${tab === 'features' ? 'on' : ''}`}
                 onClick={() => setFeaturesOpen((o) => !o)}
+                aria-expanded={featuresOpen}
                 title="Show / hide the feature list"
               >
                 <span className="sb-icon">
@@ -653,6 +750,7 @@ export function App() {
                       onClick={() => {
                         setFeatureModule(m.id);
                         setTab('features');
+                        if (prism) setFeaturesOpen(false);
                       }}
                     >
                       <span className="sb-icon">
@@ -729,7 +827,9 @@ export function App() {
             ) : tab === 'features' ? (
               <>
                 <span className="crumb">Features /</span>
-                {orderedFeatures.find((m) => m.id === featureModule)?.label ?? 'Features'}
+                <TitleWords
+                  text={orderedFeatures.find((m) => m.id === featureModule)?.label ?? 'Features'}
+                />
               </>
             ) : tab === 'connection' ? (
               'Connection'
@@ -741,6 +841,9 @@ export function App() {
               'Settings'
             ) : (
               ''
+            )}
+            {prism && (
+              <span className="pz-sub">· {tab === 'features' ? 'a feature' : "Uv's Chat Box"}</span>
             )}
           </h2>
           <div className="top-right">
@@ -764,63 +867,266 @@ export function App() {
 
         {/* Connection banner + AFK/instance strip: Control tab only — the
             status bar at the bottom already shows the address everywhere. */}
-        {tab === 'control' && (
+        {tab === 'control' && !prism && (
           <>
             <LobbyHud
               live={live}
               ip={settings.osc.ip}
               port={settings.osc.port}
               target={settings.osc.target}
+              lux={
+                maison
+                  ? {
+                      listenPort: settings.osc.listenPort,
+                      onToggle: toggleLive,
+                      paused,
+                      onTogglePause: () => void togglePaused(),
+                    }
+                  : undefined
+              }
             />
-            <StatusStrip afk={afk} instance={instance} />
+            {/* Maison shows availability in the right-hand card instead. */}
+            {!maison && <StatusStrip afk={afk} instance={instance} />}
           </>
         )}
 
         <main className={`grid ${tab === 'control' ? '' : 'single'}`}>
           {/* LEFT: manual + preview + telemetry — ONLY on the Control tab. */}
-          {tab === 'control' && (
-            <section className="panel">
-              <h2 className="panel-title">Manual Message</h2>
-              <textarea
-                className="msg-input"
-                value={manualText}
-                maxLength={OscManagerMax}
-                placeholder="Type a message to send to your VRChat chatbox…"
-                onChange={(e) => onManualChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    sendManual();
-                  }
-                }}
-              />
-              <div className="row between">
-                <span className={`counter ${charCount > 144 ? 'over' : ''}`}>
-                  {charCount}/{OscManagerMax}
-                </span>
-                <div className="btn-row">
-                  <EmojiPicker onPick={(s) => onManualChange(manualText + s)} />
-                  <button
-                    className={`btn mic ${sttState === 'listening' ? 'on' : ''} ${sttState === 'starting' ? 'pending' : ''} ${sttState === 'error' ? 'err' : ''}`}
-                    onClick={toggleDictation}
-                    title={
-                      sttState === 'listening'
-                        ? 'Stop dictation'
-                        : sttState === 'starting'
-                          ? 'Starting microphone…'
-                          : sttState === 'error'
-                            ? `STT error: ${sttError}`
-                            : 'Start dictation (Windows speech recognition)'
-                    }
-                  >
-                    {sttState === 'listening' ? (
-                      '● REC'
-                    ) : sttState === 'starting' ? (
-                      '…'
-                    ) : (
-                      <Mic size={16} strokeWidth={1.5} aria-label="Dictate" />
+          {tab === 'control' &&
+            (maison ? (
+              // Maison: two cards; Start and the telemetry move to the hero
+              // and the right column (minimal mode hides the hero, so the
+              // Start button stays here then).
+              <section className="panel ctl-stack">
+                <div className="ctl-card">
+                  <div className="ctl-card-head">
+                    <h2 className="panel-title">Manual message</h2>
+                    <span className={`counter ${charCount > 144 ? 'over' : ''}`}>
+                      {charCount} / {OscManagerMax}
+                    </span>
+                  </div>
+                  <textarea
+                    className="msg-input"
+                    value={manualText}
+                    maxLength={OscManagerMax}
+                    placeholder="Type a message to send to your VRChat chatbox…"
+                    onChange={(e) => onManualChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        sendManual();
+                      }
+                    }}
+                  />
+                  <div className="row between">
+                    {!maison && (
+                      <span className={`counter ${charCount > 144 ? 'over' : ''}`}>
+                        {charCount}/{OscManagerMax}
+                      </span>
                     )}
+                    <div className="btn-row">
+                      <EmojiPicker onPick={(s) => onManualChange(manualText + s)} />
+                      {micButton}
+                      {maison && <span className="ctl-spacer" />}
+                      <button
+                        className="btn ghost"
+                        onClick={saveManualMessage}
+                        title="Save this message for reuse (persists across restarts)"
+                      >
+                        <Bookmark size={15} strokeWidth={1.5} aria-hidden />
+                        Save
+                      </button>
+                      <button className="btn ghost" onClick={clearAll}>
+                        Clear
+                      </button>
+                      <button className="btn primary" onClick={sendManual}>
+                        <SendIcon size={15} strokeWidth={1.5} aria-hidden />
+                        Send
+                      </button>
+                    </div>
+                  </div>
+                  {sttError && (
+                    <p
+                      className="small"
+                      style={{
+                        color: sttState === 'error' ? '#ff8b8b' : '#ffc266',
+                        marginTop: 4,
+                      }}
+                    >
+                      🎙️ {sttError}
+                      {sttNeedsPrivacy && (
+                        <>
+                          {' '}
+                          <button
+                            className="btn ghost tiny"
+                            style={{ marginLeft: 6 }}
+                            onClick={() => void window.chatbox.openWindowsSetting('privacy-speech')}
+                          >
+                            Open Windows Speech Settings
+                          </button>
+                        </>
+                      )}
+                    </p>
+                  )}
+
+                  {/* "Just sent" panel — persists ~7s after a Send so the user can
+                  confirm what went out, then clears itself. Distinct from the
+                  live chatbox preview below (which only updates while live mode
+                  is broadcasting). */}
+                  {lastSent && (
+                    <div className="just-sent">
+                      <span className="js-label">✓ JUST SENT</span>
+                      <span className="js-text">{lastSent}</span>
+                    </div>
+                  )}
+
+                  {/* Live preview of exactly what will be sent (spec §11) */}
+                  {manualText.trim() && (
+                    <div className="send-preview">
+                      <span className="sp-label">WILL SEND →</span>
+                      <span className="sp-text">{manualText}</span>
+                      {charCount > 144 && (
+                        <span className="sp-warn">⚠ over 144 — will be truncated</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="ctl-card">
+                  <div className="ctl-card-head">
+                    <h2 className="panel-title">Chatbox preview</h2>
+                    <span className="ctl-tag">
+                      {live ? 'Live · sending' : 'Preview · not sending'}
+                    </span>
+                  </div>
+                  <div className="preview">
+                    {maison && (
+                      <svg className="preview-avatar" viewBox="0 0 150 70" aria-hidden="true">
+                        <circle cx="75" cy="24" r="18" />
+                        <path d="M18 70 C 22 50, 46 44, 75 44 C 104 44, 128 50, 132 70 Z" />
+                      </svg>
+                    )}
+                    {preview ? (
+                      <div className="preview-bubble">
+                        {preview.split('\n').map((l, i) => (
+                          <div key={i}>{l}</div>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="muted">
+                        Enable modules and start live updates to see output.
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {minimal && (
+                  <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
+                    {live ? <Square size={14} aria-hidden /> : <Play size={14} aria-hidden />}
+                    {live ? 'Stop Live Updates' : 'Start Live Updates'}
                   </button>
+                )}
+              </section>
+            ) : prism ? (
+              // Prism: a little VRChat stage (the chatbox over an avatar),
+              // the composer capsule under it, Save / Clear below. Start,
+              // telemetry and availability are in the right column.
+              <section className="panel ctl-stack pz-ctl">
+                <div className={`pz-stage ${live ? 'live' : ''}`}>
+                  <div className="pz-floor" aria-hidden="true" />
+                  <span className={`pz-stage-tag ${lastSent ? 'sent' : ''}`}>
+                    {lastSent ? '✓ Just sent' : live ? 'Live · sending' : 'Preview'}
+                  </span>
+                  <svg className="pz-avatar" viewBox="0 0 190 150" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="pz-av" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stopColor="#fff" stopOpacity=".26" />
+                        <stop offset="1" stopColor="#fff" stopOpacity=".03" />
+                      </linearGradient>
+                      <linearGradient id="pz-rim" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stopColor="#fff" stopOpacity=".55" />
+                        <stop offset="1" stopColor="#fff" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <ellipse cx="95" cy="44" rx="30" ry="34" />
+                    <path d="M14 150 C 18 104, 54 92, 95 92 C 136 92, 172 104, 176 150 Z" />
+                  </svg>
+                  <div className="pz-bubble-zone">
+                    {manualText.trim() ? (
+                      <>
+                        <span className="pz-typing" aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                        <div
+                          className="pz-bubble ghosted"
+                          title="What Send will put in the chatbox"
+                        >
+                          {manualText}
+                        </div>
+                      </>
+                    ) : !live && lastSent ? (
+                      <div className="pz-bubble pop" key={lastSent}>
+                        {lastSent}
+                      </div>
+                    ) : preview ? (
+                      <div className="pz-float">
+                        <div className="pz-bubble">
+                          {preview.split('\n').map((l, i) => (
+                            <div key={i}>{l}</div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="pz-stage-empty">
+                        Turn on some features and start live updates to see your chatbox here.
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="pz-compose">
+                  <textarea
+                    className="pz-compose-input"
+                    rows={1}
+                    aria-label="Manual message"
+                    value={manualText}
+                    maxLength={OscManagerMax}
+                    placeholder="Say something above your head…"
+                    onChange={(e) => onManualChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        sendManual();
+                      }
+                    }}
+                  />
+                  <span className={`pz-count ${charCount > 144 ? 'over' : ''}`}>
+                    {charCount}/{OscManagerMax}
+                  </span>
+                  <EmojiPicker onPick={(s) => onManualChange(manualText + s)} />
+                  {micButton}
+                  <button
+                    className="btn primary pz-send"
+                    onClick={sendManual}
+                    aria-label="Send"
+                    title="Send (Enter)"
+                  >
+                    <ArrowRight size={18} strokeWidth={1.75} aria-hidden />
+                  </button>
+                </div>
+                {sttError && (
+                  <p className={`pz-stt ${sttState === 'error' ? 'err' : ''}`}>
+                    🎙️ {sttError}
+                    {sttNeedsPrivacy && (
+                      <button
+                        className="btn ghost tiny"
+                        onClick={() => void window.chatbox.openWindowsSetting('privacy-speech')}
+                      >
+                        Open Windows Speech Settings
+                      </button>
+                    )}
+                  </p>
+                )}
+                <div className="pz-actions">
                   <button
                     className="btn ghost"
                     onClick={saveManualMessage}
@@ -832,96 +1138,167 @@ export function App() {
                   <button className="btn ghost" onClick={clearAll}>
                     Clear
                   </button>
-                  <button className="btn primary" onClick={sendManual}>
-                    <SendIcon size={15} strokeWidth={1.5} aria-hidden />
-                    Send
-                  </button>
                 </div>
-              </div>
-              {sttError && (
-                <p
-                  className="small"
-                  style={{
-                    color: sttState === 'error' ? '#ff8b8b' : '#ffc266',
-                    marginTop: 4,
+              </section>
+            ) : (
+              <section className="panel">
+                <h2 className="panel-title">Manual Message</h2>
+                <textarea
+                  className="msg-input"
+                  value={manualText}
+                  maxLength={OscManagerMax}
+                  placeholder="Type a message to send to your VRChat chatbox…"
+                  onChange={(e) => onManualChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      sendManual();
+                    }
                   }}
-                >
-                  🎙️ {sttError}
-                  {sttNeedsPrivacy && (
-                    <>
-                      {' '}
-                      <button
-                        className="btn ghost tiny"
-                        style={{ marginLeft: 6 }}
-                        onClick={() => void window.chatbox.openWindowsSetting('privacy-speech')}
-                      >
-                        Open Windows Speech Settings
-                      </button>
-                    </>
+                />
+                <div className="row between">
+                  {!maison && (
+                    <span className={`counter ${charCount > 144 ? 'over' : ''}`}>
+                      {charCount}/{OscManagerMax}
+                    </span>
                   )}
-                </p>
-              )}
-
-              {/* "Just sent" panel — persists ~7s after a Send so the user can
-              confirm what went out, then clears itself. Distinct from the
-              live chatbox preview below (which only updates while live mode
-              is broadcasting). */}
-              {lastSent && (
-                <div className="just-sent">
-                  <span className="js-label">✓ JUST SENT</span>
-                  <span className="js-text">{lastSent}</span>
-                </div>
-              )}
-
-              {/* Live preview of exactly what will be sent (spec §11) */}
-              {manualText.trim() && (
-                <div className="send-preview">
-                  <span className="sp-label">WILL SEND →</span>
-                  <span className="sp-text">{manualText}</span>
-                  {charCount > 144 && (
-                    <span className="sp-warn">⚠ over 144 — will be truncated</span>
-                  )}
-                </div>
-              )}
-
-              {/* Saved Messages moved to the Status tab. The ★ Save button above
-              still adds to them; they're viewed + sent from there. */}
-
-              <h2 className="panel-title mt">Chatbox Preview</h2>
-              <div className="preview">
-                {preview ? (
-                  <div className="preview-bubble">
-                    {preview.split('\n').map((l, i) => (
-                      <div key={i}>{l}</div>
-                    ))}
+                  <div className="btn-row">
+                    <EmojiPicker onPick={(s) => onManualChange(manualText + s)} />
+                    {micButton}
+                    {maison && <span className="ctl-spacer" />}
+                    <button
+                      className="btn ghost"
+                      onClick={saveManualMessage}
+                      title="Save this message for reuse (persists across restarts)"
+                    >
+                      <Bookmark size={15} strokeWidth={1.5} aria-hidden />
+                      Save
+                    </button>
+                    <button className="btn ghost" onClick={clearAll}>
+                      Clear
+                    </button>
+                    <button className="btn primary" onClick={sendManual}>
+                      <SendIcon size={15} strokeWidth={1.5} aria-hidden />
+                      Send
+                    </button>
                   </div>
-                ) : (
-                  <span className="muted">
-                    Enable modules and start live updates to see output.
-                  </span>
+                </div>
+                {sttError && (
+                  <p
+                    className="small"
+                    style={{
+                      color: sttState === 'error' ? '#ff8b8b' : '#ffc266',
+                      marginTop: 4,
+                    }}
+                  >
+                    🎙️ {sttError}
+                    {sttNeedsPrivacy && (
+                      <>
+                        {' '}
+                        <button
+                          className="btn ghost tiny"
+                          style={{ marginLeft: 6 }}
+                          onClick={() => void window.chatbox.openWindowsSetting('privacy-speech')}
+                        >
+                          Open Windows Speech Settings
+                        </button>
+                      </>
+                    )}
+                  </p>
                 )}
-              </div>
 
-              <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
-                {live ? <Square size={14} aria-hidden /> : <Play size={14} aria-hidden />}
-                {live ? 'Stop Live Updates' : 'Start Live Updates'}
-              </button>
+                {/* "Just sent" panel — persists ~7s after a Send so the user can
+                confirm what went out, then clears itself. Distinct from the
+                live chatbox preview below (which only updates while live mode
+                is broadcasting). */}
+                {lastSent && (
+                  <div className="just-sent">
+                    <span className="js-label">✓ JUST SENT</span>
+                    <span className="js-text">{lastSent}</span>
+                  </div>
+                )}
 
-              <div className="mt">
-                <TelemetryPanel t={telemetry} />
-              </div>
-            </section>
-          )}
+                {/* Live preview of exactly what will be sent (spec §11) */}
+                {manualText.trim() && (
+                  <div className="send-preview">
+                    <span className="sp-label">WILL SEND →</span>
+                    <span className="sp-text">{manualText}</span>
+                    {charCount > 144 && (
+                      <span className="sp-warn">⚠ over 144 — will be truncated</span>
+                    )}
+                  </div>
+                )}
+
+                {/* Saved Messages moved to the Status tab. The ★ Save button above
+                still adds to them; they're viewed + sent from there. */}
+
+                <h2 className="panel-title mt">Chatbox Preview</h2>
+                <div className="preview">
+                  {maison && (
+                    <svg className="preview-avatar" viewBox="0 0 150 70" aria-hidden="true">
+                      <circle cx="75" cy="24" r="18" />
+                      <path d="M18 70 C 22 50, 46 44, 75 44 C 104 44, 128 50, 132 70 Z" />
+                    </svg>
+                  )}
+                  {preview ? (
+                    <div className="preview-bubble">
+                      {preview.split('\n').map((l, i) => (
+                        <div key={i}>{l}</div>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="muted">
+                      Enable modules and start live updates to see output.
+                    </span>
+                  )}
+                </div>
+
+                <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
+                  {live ? <Square size={14} aria-hidden /> : <Play size={14} aria-hidden />}
+                  {live ? 'Stop Live Updates' : 'Start Live Updates'}
+                </button>
+
+                <div className="mt">
+                  <TelemetryPanel t={telemetry} />
+                </div>
+              </section>
+            ))}
 
           {/* RIGHT: tabbed config */}
-          <section className="panel">
+          <section
+            className={`panel${tab === 'control' && lux ? ' ctl-stack' : ''}${tab === 'control' && prism ? ' pz-side' : ''}`}
+          >
             {/* Tab buttons moved to the left sidebar (sb-nav). */}
+            {tab === 'control' && prism && (
+              <OrbCard
+                live={live}
+                ip={settings.osc.ip}
+                port={settings.osc.port}
+                target={settings.osc.target}
+                onToggle={toggleLive}
+              />
+            )}
+            {tab === 'control' && lux && <TelemetryCard t={telemetry} bars={prism} />}
             {tab === 'control' && (
-              <ControlPanel settings={settings} onPersist={persist} flash={flash} />
+              <ControlPanel
+                settings={settings}
+                onPersist={persist}
+                flash={flash}
+                lux={
+                  lux
+                    ? { afk, instance, onOpenStatus: () => setTab('status'), pause: prism }
+                    : undefined
+                }
+              />
             )}
 
             {tab === 'status' && (
-              <StatusTab settings={settings} onPersist={persist} flash={flash} />
+              <StatusTab
+                settings={settings}
+                onPersist={persist}
+                flash={flash}
+                lux={lux ? { live, preview } : undefined}
+              />
             )}
 
             {tab === 'features' && (
@@ -1008,7 +1385,11 @@ export function App() {
                   lyric line, so it's all music-related controls in one
                   place. */}
                     {featureModule === 'media' && (
-                      <SpotifyPanel settings={settings} onPersist={persist} />
+                      <SpotifyPanel
+                        settings={settings}
+                        onPersist={persist}
+                        lux={maison ? 'maison' : prism ? 'prism' : undefined}
+                      />
                     )}
 
                     {/* Clock — single 24h toggle lives in the Connection tab; here
@@ -1494,53 +1875,77 @@ export function App() {
               </div>
             )}
 
-            {tab === 'theme' && (
-              <div className="theme-tab">
-                <h3 className="mini-h">Choose a theme</h3>
-                <ThemePicker
-                  current={settings.appearance.theme}
-                  onPick={(id) => updateAppearance({ theme: id })}
-                />
-                <h3 className="mini-h">Custom background</h3>
-                <p className="small muted">
-                  Upload a photo or GIF to sit behind the interface. Tune opacity and blur so the UI
-                  stays readable.
-                </p>
-                <BackgroundPicker appearance={settings.appearance} onChange={updateAppearance} />
-
-                <h3 className="mini-h">Theme editor</h3>
-                <p className="small muted">
-                  Override individual colors on top of the active preset. Changes apply live
-                  everywhere.
-                </p>
-                <ThemeEditor settings={settings} onPersist={persist} />
-
-                <h3 className="mini-h">Custom CSS</h3>
-                <p className="small muted">
-                  Free-form CSS injected after the bundled styles. Lets you override anything in the
-                  app. <b>This can break the UI</b> — use the Reset button if things go sideways.
-                </p>
-                <textarea
-                  className="msg-input mono"
-                  style={{ height: 160, fontSize: 12 }}
-                  placeholder=".phrase-btn { border-radius: 0; }"
-                  value={settings.appearance.customCss ?? ''}
-                  onChange={(e) => updateAppearance({ customCss: e.target.value })}
-                />
-                <div className="row mt">
-                  <button
-                    className="btn ghost"
-                    disabled={!settings.appearance.customCss}
-                    onClick={() => updateAppearance({ customCss: '' })}
-                  >
-                    Reset CSS
-                  </button>
-                  <span className="small muted">
-                    {(settings.appearance.customCss ?? '').length} chars
-                  </span>
+            {tab === 'theme' &&
+              (lux ? (
+                // Maison: the picker, then background + editor side by side.
+                <div className="theme-tab theme-lux">
+                  <section className="tl-card tl-hair">
+                    <div className="tl-head">
+                      <div className="tl-title">
+                        <h3>Choose a theme</h3>
+                        <span className="tl-current">
+                          {themeById(settings.appearance.theme).name}
+                        </span>
+                      </div>
+                      <span className="tl-count">{THEMES.length} themes</span>
+                    </div>
+                    <ThemePicker
+                      current={settings.appearance.theme}
+                      onPick={(id) => updateAppearance({ theme: id })}
+                      lux
+                    />
+                  </section>
+                  <div className="tl-row">
+                    <section className="tl-card">
+                      <h3>Custom background</h3>
+                      <p className="small muted">
+                        A photo or GIF behind the interface. Panels stay readable.
+                      </p>
+                      <BackgroundPicker
+                        appearance={settings.appearance}
+                        onChange={updateAppearance}
+                      />
+                    </section>
+                    <section className="tl-card">
+                      <h3>Theme editor</h3>
+                      <ThemeEditor settings={settings} onPersist={persist} />
+                    </section>
+                  </div>
+                  <section className="tl-card">
+                    <h3>Custom CSS</h3>
+                    <p className="small muted">
+                      Free-form CSS added after the app&apos;s own styles.{' '}
+                      <b>This can break the UI</b> — Reset CSS puts it back.
+                    </p>
+                    <CustomCssEditor appearance={settings.appearance} onChange={updateAppearance} />
+                  </section>
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="theme-tab">
+                  <h3 className="mini-h">Choose a theme</h3>
+                  <ThemePicker
+                    current={settings.appearance.theme}
+                    onPick={(id) => updateAppearance({ theme: id })}
+                  />
+                  <h3 className="mini-h">Custom background</h3>
+                  <p className="small muted">
+                    Upload a photo or GIF to sit behind the interface. Tune opacity and blur so the
+                    UI stays readable.
+                  </p>
+                  <BackgroundPicker appearance={settings.appearance} onChange={updateAppearance} />
+
+                  <h3 className="mini-h">Theme editor</h3>
+                  <ThemeEditor settings={settings} onPersist={persist} />
+
+                  <h3 className="mini-h">Custom CSS</h3>
+                  <p className="small muted">
+                    Free-form CSS injected after the bundled styles. Lets you override anything in
+                    the app. <b>This can break the UI</b> — use the Reset button if things go
+                    sideways.
+                  </p>
+                  <CustomCssEditor appearance={settings.appearance} onChange={updateAppearance} />
+                </div>
+              ))}
 
             {tab === 'health' && <HealthPanel flash={flash} />}
 
@@ -1580,6 +1985,7 @@ export function App() {
           it remembers this version so it shows once per update. */}
       {whatsNewOpen && !onboardingOpen && (
         <WhatsNewModal
+          lux={lux}
           entries={whatsNewOpen}
           onClose={() => {
             setWhatsNewOpen(null);

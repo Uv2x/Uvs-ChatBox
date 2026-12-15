@@ -4,6 +4,13 @@ import { App } from './App';
 import './styles.css';
 // The Noir design pass — must load after styles.css so it wins.
 import './luxe.css';
+// The Maison theme (only active with data-theme="maison") — after luxe.css.
+import './maison.css';
+// The Prism theme (only active with data-theme="prism") — after maison.css.
+import './prism.css';
+import { installPressHalo } from './pressHalo';
+
+installPressHalo();
 
 /**
  * Error boundary so a renderer crash inside any tab doesn't unmount the
