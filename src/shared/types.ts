@@ -664,6 +664,7 @@ export const IPC = {
   MOTION_GET_STATE: 'motion:getState',
   MOTION_PICK_SOUND: 'motion:pickSound',
   MOTION_SOUND_DATA: 'motion:soundData',
+  MOTION_MIC_LEVELS: 'motion:micLevels',
   // ---- "What's new" after an update ----
   APP_VERSION: 'app:version',
 } as const;
@@ -691,6 +692,18 @@ export interface MotionSoundsConfig {
   outputDeviceId: string;
   /** Label of that device, to find it again if its id changes. */
   outputLabel?: string;
+  /** 'speakers' (default): play on outputDeviceId. 'mic': mix the sounds
+   *  into your microphone and send both to a virtual cable that VRChat uses
+   *  as its mic, so other players hear them. */
+  route?: 'speakers' | 'mic';
+  /** Mic route: your real microphone (input deviceId; '' = Windows default). */
+  micId?: string;
+  micLabel?: string;
+  /** Mic route: the virtual cable's playback end (output deviceId). */
+  cableId?: string;
+  cableLabel?: string;
+  /** Mic route: also play the sounds (not your voice) on outputDeviceId. */
+  hearToo?: boolean;
   /** Horizontal speed (m/s) at or above which you count as running. */
   runSpeed: number;
   sounds: Partial<Record<MotionKind, MotionSound>>;

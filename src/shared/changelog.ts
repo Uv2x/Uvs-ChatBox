@@ -13,6 +13,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.9',
+    date: '2026-12-16',
+    changes: [
+      '🎙️ Movement Sounds can play through your mic, so other players hear them along with your voice. Pick “Through my mic” on the Movement Sounds page, then set VRChat’s microphone to the virtual cable it names. If you have Steam, its Steam Streaming Microphone works, nothing to install.',
+    ],
+  },
+  {
     version: '1.1.8',
     date: '2026-12-15',
     changes: [

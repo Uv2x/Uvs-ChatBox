@@ -97,6 +97,7 @@ export interface ChatboxApi {
   motionGetState(): Promise<import('../shared/types').MotionLive>;
   motionPickSound(): Promise<{ file: string; name: string } | { error: string } | null>;
   motionSoundData(file: string): Promise<Uint8Array>;
+  motionMicLevels(): Promise<{ name: string; db: number }[]>;
   onMotion(cb: (e: import('../shared/types').MotionPush) => void): () => void;
   // "What's new" after an update.
   appVersion(): Promise<string>;

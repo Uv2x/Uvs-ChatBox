@@ -2,7 +2,7 @@
 // sitting and crouching (plus the avatar's own parameters), the volume, and
 // where the sounds play. The player itself lives in motionSounds.ts.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Play, Plus, X } from 'lucide-react';
 import type {
   AppSettings,
@@ -11,8 +11,19 @@ import type {
   MotionSound,
   MotionSoundsConfig,
 } from '../shared/types';
-import { FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
-import { MOTION_DEFAULT, previewSound } from './motionSounds';
+import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
+import {
+  MOTION_DEFAULT,
+  cablePartner,
+  deviceFamily,
+  findDevice,
+  isCable,
+  listDevices,
+  micMixLevel,
+  previewSound,
+  resolveCable,
+  useMicMixState,
+} from './motionSounds';
 
 type Persist = (next: AppSettings) => void;
 
@@ -51,29 +62,68 @@ function useMotionLive(): MotionLive | null {
   return live;
 }
 
-/** Audio outputs (speakers, headsets, virtual cables). */
-function useAudioOutputs(): MediaDeviceInfo[] {
-  const [outs, setOuts] = useState<MediaDeviceInfo[]>([]);
+/** Audio devices of one kind, kept up to date as things are plugged in. */
+function useAudioDevices(kind: MediaDeviceKind): MediaDeviceInfo[] {
+  const [list, setList] = useState<MediaDeviceInfo[]>([]);
   useEffect(() => {
-    const load = () =>
-      void navigator.mediaDevices
-        ?.enumerateDevices()
-        .then((all) =>
-          setOuts(
-            all.filter(
-              (d) =>
-                d.kind === 'audiooutput' &&
-                d.deviceId !== 'default' &&
-                d.deviceId !== 'communications',
-            ),
-          ),
-        )
-        .catch(() => setOuts([]));
+    const load = () => void listDevices(kind).then(setList);
     load();
     navigator.mediaDevices?.addEventListener('devicechange', load);
     return () => navigator.mediaDevices?.removeEventListener('devicechange', load);
+  }, [kind]);
+  return list;
+}
+
+/** Live loudness of what VRChat hears from the mic mix. */
+function MicMeter() {
+  const bar = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      if (bar.current) bar.current.style.transform = `scaleX(${micMixLevel()})`;
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
   }, []);
-  return outs;
+  return (
+    <span className="ms-meter" aria-hidden="true">
+      <span ref={bar} />
+    </span>
+  );
+}
+
+/** An output device picker ('' = Windows default). */
+function OutputSelect(props: {
+  outs: MediaDeviceInfo[];
+  id: string;
+  label?: string;
+  onPick: (id: string, label: string) => void;
+}) {
+  const { outs, id, label, onPick } = props;
+  const current = findDevice(outs, id, label);
+  const known = !id || current !== '';
+  return (
+    <>
+      <select
+        value={current}
+        onChange={(e) => {
+          const d = outs.find((o) => o.deviceId === e.target.value);
+          onPick(e.target.value, d?.label ?? '');
+        }}
+      >
+        <option value="">Windows default</option>
+        {outs.map((d) => (
+          <option key={d.deviceId} value={d.deviceId}>
+            {d.label || 'Audio device'}
+          </option>
+        ))}
+      </select>
+      {!known && label && (
+        <p className="ms-error">“{label}” isn’t connected. Using Windows default.</p>
+      )}
+    </>
+  );
 }
 
 /** One sound slot: file, test, remove, volume. */
@@ -161,7 +211,9 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
   const { settings, onPersist } = props;
   const cfg: MotionSoundsConfig = { ...MOTION_DEFAULT, ...(settings.motionSounds ?? {}) };
   const live = useMotionLive();
-  const outs = useAudioOutputs();
+  const outs = useAudioDevices('audiooutput');
+  const ins = useAudioDevices('audioinput');
+  const micState = useMicMixState();
   const [error, setError] = useState('');
 
   const save = (patch: Partial<MotionSoundsConfig>) =>
@@ -175,7 +227,16 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
   const setCustom = (i: number, patch: Partial<MotionSoundsConfig['custom'][number]>) =>
     save({ custom: cfg.custom.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
 
-  const deviceKnown = !cfg.outputDeviceId || outs.some((d) => d.deviceId === cfg.outputDeviceId);
+  const viaMic = cfg.route === 'mic';
+  const cable = resolveCable(cfg, outs);
+  const partner = cable ? cablePartner(cable.label, ins) : undefined;
+  // The cable's own microphone end would feed the mix back into itself.
+  const mics = ins.filter((d) => !cable || deviceFamily(d.label) !== deviceFamily(cable.label));
+  const micId = findDevice(mics, cfg.micId, cfg.micLabel);
+  const micKnown = !cfg.micId || micId !== '';
+  const micName = mics.find((d) => d.deviceId === micId)?.label || 'the one you used before';
+  const cables = outs.filter((d) => isCable(d.label));
+  const others = outs.filter((d) => !isCable(d.label));
 
   return (
     <div className="feat">
@@ -269,26 +330,151 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
           )}
         </FeatSection>
 
-        <FeatSection title="Output">
-          <Field label="Play through">
-            <select
-              value={deviceKnown ? cfg.outputDeviceId : ''}
-              onChange={(e) => {
-                const d = outs.find((o) => o.deviceId === e.target.value);
-                save({ outputDeviceId: e.target.value, outputLabel: d?.label ?? '' });
-              }}
+        <FeatSection title="Where the sounds play" wide>
+          <div className="seg ms-route">
+            <button
+              type="button"
+              className={`seg-btn ${viaMic ? '' : 'on'}`}
+              onClick={() => save({ route: 'speakers' })}
             >
-              <option value="">Windows default</option>
-              {outs.map((d) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || 'Audio device'}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {!deviceKnown && cfg.outputLabel && (
-            <p className="ms-error">“{cfg.outputLabel}” isn’t connected. Using Windows default.</p>
+              My headphones
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${viaMic ? 'on' : ''}`}
+              onClick={() => save({ route: 'mic' })}
+            >
+              Through my mic
+            </button>
+          </div>
+
+          {!viaMic ? (
+            <>
+              <p className="small muted">
+                Only you hear them. Pick “Through my mic” for other players to hear them too.
+              </p>
+              <Field label="Play on">
+                <OutputSelect
+                  outs={outs}
+                  id={cfg.outputDeviceId}
+                  label={cfg.outputLabel}
+                  onPick={(outputDeviceId, outputLabel) => save({ outputDeviceId, outputLabel })}
+                />
+              </Field>
+            </>
+          ) : (
+            <>
+              <p className="small muted">
+                Everyone near you in VRChat hears the sounds along with your voice. Windows can’t
+                add sound to a real microphone, so the app mixes your mic and the sounds into a
+                virtual cable, and VRChat listens to that cable instead.
+              </p>
+              <div className="ms-fields">
+                <Field label="Your microphone">
+                  <select
+                    value={micId}
+                    onChange={(e) => {
+                      const d = mics.find((m) => m.deviceId === e.target.value);
+                      save({ micId: e.target.value, micLabel: d?.label ?? '' });
+                    }}
+                  >
+                    <option value="">Windows default</option>
+                    {mics.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.label || 'Microphone'}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Virtual cable">
+                  <select
+                    value={cable?.deviceId ?? ''}
+                    onChange={(e) => {
+                      const d = outs.find((o) => o.deviceId === e.target.value);
+                      save({ cableId: e.target.value, cableLabel: d?.label ?? '' });
+                    }}
+                  >
+                    {!cable && <option value="">Pick a virtual cable…</option>}
+                    {cables.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.label}
+                      </option>
+                    ))}
+                    {others.length > 0 && (
+                      <optgroup label="Other outputs">
+                        {others.map((d) => (
+                          <option key={d.deviceId} value={d.deviceId}>
+                            {d.label || 'Audio device'}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </Field>
+              </div>
+              {!micKnown && cfg.micLabel && (
+                <p className="ms-error">“{cfg.micLabel}” isn’t connected. Using Windows default.</p>
+              )}
+              {cables.length === 0 && (
+                <p className="ms-error">
+                  No virtual cable found. Install the free VB-Audio Virtual Cable (or Steam, which
+                  adds “Steam Streaming Microphone”), then pick it here.
+                </p>
+              )}
+
+              {cable && (
+                <ol className="ms-steps">
+                  <li>
+                    In VRChat, open Settings → Audio &amp; Voice and set your microphone to{' '}
+                    <b>{partner?.label ?? `the recording end of “${cable.label}”`}</b>.
+                  </li>
+                  <li>
+                    Keep Uv’s Chat Box running (minimized is fine): your voice now reaches VRChat
+                    through it. Before you close it or turn Movement Sounds off, set VRChat’s
+                    microphone back to <b>{micName}</b>.
+                  </li>
+                </ol>
+              )}
+
+              <div className={`ms-status ${micState.state}`}>
+                {micState.state === 'live' ? (
+                  <>
+                    <span className="ms-dot" />
+                    <span className="ms-status-text">
+                      Sending your mic and the sounds to VRChat
+                    </span>
+                    <MicMeter />
+                  </>
+                ) : micState.state === 'starting' ? (
+                  <span className="ms-status-text">Starting…</span>
+                ) : micState.state === 'error' ? (
+                  <span className="ms-error">{micState.error}</span>
+                ) : (
+                  <span className="ms-status-text">
+                    Off. Turn Movement Sounds on at the top of the page to start.
+                  </span>
+                )}
+              </div>
+
+              <Check
+                checked={!!cfg.hearToo}
+                onChange={(hearToo) => save({ hearToo })}
+                label="Hear the sounds myself too"
+                hint="Plays them on your headphones as well. Your own voice isn’t played back."
+              />
+              {cfg.hearToo && (
+                <Field label="Play on">
+                  <OutputSelect
+                    outs={others}
+                    id={cfg.outputDeviceId}
+                    label={cfg.outputLabel}
+                    onPick={(outputDeviceId, outputLabel) => save({ outputDeviceId, outputLabel })}
+                  />
+                </Field>
+              )}
+            </>
           )}
+
           <label className="slider-row">
             Volume
             <input
@@ -300,11 +486,6 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
             />
             <b>{Math.round(cfg.volume * 100)}%</b>
           </label>
-          <p className="small muted">
-            Pick your headphones to hear the sounds yourself. For other players to hear them too,
-            pick a virtual audio cable (like VB-Audio Virtual Cable) that you mix into the
-            microphone VRChat uses.
-          </p>
         </FeatSection>
 
         <FeatSection title="Running">

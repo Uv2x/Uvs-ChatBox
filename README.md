@@ -40,6 +40,7 @@ anything you type — kept fresh while you play.
 - ChatBox Clips: lines that show only when a condition is true.
 - 👣 **Movement Sounds**: a sound you pick plays when you walk, run, jump,
   land, sit or crouch in VRChat, or when one of your avatar's toggles turns on.
+  Play it in your headphones, or through your mic so other players hear it.
 - AI personality presets, and an optional ✨ line generator using your own
   Anthropic API key (stored only on your PC).
 - SteamVR overlay (dashboard or wrist), in-headset notifications, and

@@ -108,6 +108,9 @@ const api = {
     ipcRenderer.invoke(IPC.MOTION_PICK_SOUND),
   motionSoundData: (file: string): Promise<Uint8Array> =>
     ipcRenderer.invoke(IPC.MOTION_SOUND_DATA, file),
+  /** Each microphone's Windows recording level in dB. */
+  motionMicLevels: (): Promise<{ name: string; db: number }[]> =>
+    ipcRenderer.invoke(IPC.MOTION_MIC_LEVELS),
   onMotion: (cb: (e: MotionPush) => void) => sub<MotionPush>(IPC.MOTION_EVENT, cb),
   // ---- "What's new" ----
   appVersion: (): Promise<string> => ipcRenderer.invoke(IPC.APP_VERSION),

@@ -38,6 +38,7 @@ import { VRNotifier } from './vrNotify';
 import { SessionRecorder, SessionHistory, recapNotifyText } from './sessionRecap';
 import { FriendAlerter } from './friendAlerts';
 import { MotionDetector } from './motion';
+import { readMicLevels } from './micLevels';
 import { OverlayService, type OverlayButton } from './overlay';
 import { DiscordPresence, fillDiscordTemplate } from './discord';
 import { runSystemCheck } from './health';
@@ -1814,6 +1815,9 @@ function registerIpc(): void {
     if (!MOTION_FILE_RE.test(file)) throw new Error('bad sound file name');
     return fsp.readFile(path.join(motionDir(), file));
   });
+  // Windows recording levels (dB), so "through my mic" can undo the
+  // virtual cable's boost (Steam Streaming Microphone is +30 dB).
+  safeHandle(IPC.MOTION_MIC_LEVELS, null, () => readMicLevels());
 
   safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
     await alertUser('👋 Test: a friend joined your instance');
