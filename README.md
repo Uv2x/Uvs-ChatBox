@@ -7,12 +7,12 @@ anything you type — kept fresh while you play.
 **⬇ [Download the latest version](https://github.com/Uv2x/Uvs-ChatBox/releases/latest)** · **💬 Contact:** Discord `Uv2x`
 
 <p align="center">
-  <img src="docs/screenshots/control.png" alt="Uv's Chat Box: the Control screen in the Noir theme" width="900">
+  <img src="docs/screenshots/control.png" alt="Uv's Chat Box: the Control screen in the Prism theme, sending live" width="900">
 </p>
 
 | Now Playing | Status | 10 themes |
 | --- | --- | --- |
-| ![Now Playing page](docs/screenshots/now-playing.png) | ![Status tab](docs/screenshots/status.png) | ![Theme picker in Ivory](docs/screenshots/themes.png) |
+| ![Now Playing page in the Maison theme](docs/screenshots/now-playing.png) | ![Status tab in the Noir theme](docs/screenshots/status.png) | ![Theme picker in Ivory](docs/screenshots/themes.png) |
 
 ---
 
