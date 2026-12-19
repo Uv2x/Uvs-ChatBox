@@ -542,6 +542,7 @@ export function SettingsPanel(props: {
                     'timezone',
                     'pcComponents',
                     'network',
+                    'ping',
                     'custom',
                     'vrchat',
                   ] as const

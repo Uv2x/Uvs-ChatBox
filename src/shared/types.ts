@@ -42,7 +42,8 @@ export type ModuleId =
   | 'vrchat' // VRChat output-log: world, instance type, player count
   | 'weather' // Weather module (ported from VRCOSC) — Open-Meteo, no API key
   | 'battery' // PC / laptop battery percent + charging state
-  | 'session'; // "in VR 2h 14m" — time since VRChat.exe launched
+  | 'session' // "in VR 2h 14m" — time since VRChat.exe launched
+  | 'ping'; // "📶 238ms" — round trip to the instance's region (main/ping.ts)
 
 export interface ModuleConfig {
   id: ModuleId;
@@ -359,6 +360,11 @@ export interface AppSettings {
    *  they last, the rest play once. Files live in userData/motion-sounds. */
   motionSounds?: MotionSoundsConfig;
 
+  /** Ping line: what {ping} times. "region" follows the VRChat instance
+   *  you're in, "internet" times 1.1.1.1, "custom" times `host`
+   *  ("host" or "host:port", port 443 when left out). */
+  ping?: { mode: 'region' | 'internet' | 'custom'; host: string };
+
   /** Last app version whose "What's new" the user has seen (see
    *  shared/changelog.ts). */
   lastSeenVersion?: string;
@@ -665,6 +671,8 @@ export const IPC = {
   MOTION_PICK_SOUND: 'motion:pickSound',
   MOTION_SOUND_DATA: 'motion:soundData',
   MOTION_MIC_LEVELS: 'motion:micLevels',
+  // ---- Ping line: current reading for the feature page ----
+  PING_NOW: 'ping:now',
   // ---- "What's new" after an update ----
   APP_VERSION: 'app:version',
 } as const;

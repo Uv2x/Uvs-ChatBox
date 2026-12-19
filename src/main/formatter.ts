@@ -7,6 +7,7 @@ import type {
   AfkState,
 } from '../shared/types';
 import type { VrchatLogSnapshot } from './vrchatLog';
+import type { PingReading } from './ping';
 import type { WeatherSnapshot } from './weather';
 import { renderBar, fmtTime } from '../shared/progressBar';
 
@@ -150,6 +151,9 @@ export interface FormatInput {
   /** Epoch ms VRChat.exe has been running since (from the process watcher).
    *  Drives the 'session' module; null/undefined suppresses the line. */
   sessionStartAt?: number | null;
+  /** Ping line reading (main/ping.ts). null/undefined hides the line; a
+   *  reading with ms null shows "--" (target not answering). */
+  ping?: PingReading | null;
   /** PC / laptop battery reading for the {percent}/{charging} tokens. */
   /** When non-empty, prepended as the first chatbox line on every tick.
    *  Set by the live loop from engine.state.lastSentText so manually-
@@ -360,6 +364,13 @@ export function formatChatbox(input: FormatInput): string {
               status: d0.charging ? 'Charging' : '',
             }),
           );
+        }
+        break;
+      }
+      case 'ping': {
+        const p = input.ping;
+        if (p) {
+          lines.push(fill(tpl, { ping: p.ms != null ? String(p.ms) : '--', region: p.label }));
         }
         break;
       }

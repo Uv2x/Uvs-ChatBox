@@ -39,6 +39,7 @@ import { SessionRecorder, SessionHistory, recapNotifyText } from './sessionRecap
 import { FriendAlerter } from './friendAlerts';
 import { MotionDetector } from './motion';
 import { readMicLevels } from './micLevels';
+import { PingMonitor, pingTarget, type PingReading } from './ping';
 import { OverlayService, type OverlayButton } from './overlay';
 import { DiscordPresence, fillDiscordTemplate } from './discord';
 import { runSystemCheck } from './health';
@@ -110,6 +111,17 @@ const lyricsService = new LyricsService();
 // VRChat output-log tailer. Started on app whenReady when
 // settings.vrchatLog.enabled is true; stopped + restarted on settings save.
 const vrchatLog = new VrchatLog();
+const pinger = new PingMonitor();
+/** Last ping reading, reused by the lyric fast path (which doesn't re-measure). */
+let lastPing: PingReading | null = null;
+
+/** What the Ping line times right now: the instance's region from VRChat's
+ *  log in region mode (the log reader runs whenever this line is on), else
+ *  the internet / custom target. */
+function currentPingTarget(s: AppSettings) {
+  const snap = vrchatLog.getSnapshot();
+  return pingTarget(s.ping, snap.inWorld ? snap.region : '');
+}
 // VRChat.exe process watcher — powers "auto-start with VRChat" and the
 // Session Timer module. Polling runs only while either feature is enabled
 // (see reconfigureVrchatWatch); events are wired once in whenReady.
@@ -793,6 +805,7 @@ function vrchatLogNeeded(s: AppSettings): boolean {
   return (
     s.vrchatLog?.enabled === true ||
     s.sessionRecap?.enabled === true ||
+    (moduleEnabled(s, 'ping') && (s.ping?.mode ?? 'region') === 'region') ||
     (s.friendAlerts?.enabled === true && s.friendAlerts.names.length > 0) ||
     (d?.enabled === true && DISCORD_LOG_TOKENS.test(`${d.details ?? ''} ${d.state ?? ''}`))
   );
@@ -980,12 +993,16 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
   const vrLowBatt =
     settings.vrNotifications?.enabled === true && settings.vrNotifications.onLowBattery;
   const wantBattery = moduleEnabled(settings, 'battery') || vrLowBatt;
-  const [weatherSnap, batterySnap] = await Promise.all([
+  const [weatherSnap, batterySnap, pingReading] = await Promise.all([
     wantWeather
       ? weatherSvc.get(settings.weather?.query ?? '', settings.weather?.auto ?? false)
       : Promise.resolve(null),
     wantBattery ? batterySvc.collect() : Promise.resolve(null),
+    moduleEnabled(settings, 'ping')
+      ? pinger.read(currentPingTarget(settings))
+      : Promise.resolve(null),
   ]);
+  lastPing = pingReading;
 
   // VR low-battery toast: warn once per device when it drops below the
   // threshold (and isn't charging); re-arm when it climbs back above so a
@@ -1026,6 +1043,7 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
     vrchat: vrchatSnap,
     weather: weatherSnap,
     sessionStartAt: vrchatWatch.runningSince(),
+    ping: pingReading,
     pinnedTexts,
   };
   const clipPick = settings.chatboxClips?.enabled ? pickClip(clipInput) : null;
@@ -1198,6 +1216,7 @@ async function lyricFastTick(settings: AppSettings): Promise<void> {
     mediaPosSec: effectivePos,
     vrchat: vrchatSnap,
     sessionStartAt: vrchatWatch.runningSince(),
+    ping: lastPing,
     pinnedTexts,
   });
   if (text.trim().length === 0) return;
@@ -1818,6 +1837,7 @@ function registerIpc(): void {
   // Windows recording levels (dB), so "through my mic" can undo the
   // virtual cable's boost (Steam Streaming Microphone is +30 dB).
   safeHandle(IPC.MOTION_MIC_LEVELS, null, () => readMicLevels());
+  safeHandle(IPC.PING_NOW, null, () => pinger.read(currentPingTarget(store.get())));
 
   safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
     await alertUser('👋 Test: a friend joined your instance');

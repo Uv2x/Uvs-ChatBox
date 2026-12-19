@@ -30,6 +30,8 @@ anything you type — kept fresh while you play.
 - Clock and timezones (with day/night icons), weather, session timer, custom
   text.
 - PC components (CPU / GPU / RAM / VRAM) and network speed.
+- 📶 **Ping** to the region of the VRChat instance you're in (or your
+  internet connection, or a server you pick).
 - **Battery** of your headset, controllers and trackers from SteamVR (Quest
   over Link, Index, Vive, SlimeVR…), named by body position.
 - Mute / deafen alerts and **Smart AFK**: VRChat's own AFK flag, your headset

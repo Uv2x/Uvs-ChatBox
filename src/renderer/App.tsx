@@ -53,6 +53,7 @@ import { UpdateBanner } from './updateBanner';
 import { BatteryPanel, VrNotifyPanel, VrOverlayPanel, DiscordPanel } from './vrcoscPanels2';
 import { FriendAlertsPanel, SessionRecapPanel } from './socialPanels';
 import { MotionSoundsPanel } from './motionPanel';
+import { PingPanel } from './pingPanel';
 import { useMotionSounds } from './motionSounds';
 import { NavIcon, FeatureIcon } from './icons';
 import {
@@ -1727,6 +1728,10 @@ export function App() {
                           desc="Shows your current download and upload speed in the chatbox, from the OS network counters."
                         />
                       </div>
+                    )}
+
+                    {featureModule === 'ping' && (
+                      <PingPanel settings={settings} onPersist={persist} />
                     )}
 
                     {/* AI Personality Mode — preset identity packs */}

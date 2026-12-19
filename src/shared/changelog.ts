@@ -13,6 +13,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.10',
+    date: '2026-12-20',
+    changes: [
+      '📶 New Ping line: shows your ping in the chatbox, like “📶 152ms”. It follows the region of the VRChat instance you’re in (US West, US East, Europe or Japan), so the number lands close to what VRChat shows. You can also time your internet connection or a server of your own. Turn it on under Features → Ping.',
+    ],
+  },
+  {
     version: '1.1.9',
     date: '2026-12-16',
     changes: [

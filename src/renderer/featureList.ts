@@ -18,6 +18,7 @@ export const FEATURE_MODULES: ReadonlyArray<FeatureMeta> = [
   { id: 'stt', label: 'Speech-to-Text', icon: '🎙️' },
   { id: 'pc', label: 'PC Components', icon: '🖥️' },
   { id: 'network', label: 'Network', icon: '🌐' },
+  { id: 'ping', label: 'Ping', icon: '📶' },
   { id: 'persona', label: 'AI Personality', icon: '🎭' },
   { id: 'weather', label: 'Weather', icon: '🌤️' },
   { id: 'voice', label: 'Voice Commands', icon: '🗣️' },

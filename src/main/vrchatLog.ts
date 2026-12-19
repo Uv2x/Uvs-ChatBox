@@ -34,6 +34,9 @@ export interface VrchatLogSnapshot {
    *  group / group+ / group public / unknown. Parsed from the
    *  "wrld_xxx:NNN~tag" tail. */
   instanceType: string;
+  /** Instance region from the "~region(xx)" tag: us (US West), use, eu,
+   *  jp. Instances without the tag are US West, VRChat's default. */
+  region: string;
   /** Tracked headcount in the current room. */
   playerCount: number;
   /** Most recent player to join (display name). */
@@ -86,6 +89,7 @@ const EMPTY: VrchatLogSnapshot = {
   inWorld: false,
   world: '',
   instanceType: '',
+  region: '',
   playerCount: 0,
   lastJoin: '',
   lastLeave: '',
@@ -231,6 +235,7 @@ export class VrchatLog extends EventEmitter {
       const tag = joining[3] ?? '';
       this.snap.inWorld = true;
       this.snap.instanceType = this.deriveInstanceType(tag);
+      this.snap.region = (tag.match(/region\((\w+)\)/i)?.[1] ?? 'us').toLowerCase();
       // New instance = new headcount.
       this.playersSeen.clear();
       this.snap.playerCount = 0;

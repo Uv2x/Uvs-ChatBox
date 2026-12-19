@@ -99,6 +99,8 @@ export interface ChatboxApi {
   motionSoundData(file: string): Promise<Uint8Array>;
   motionMicLevels(): Promise<{ name: string; db: number }[]>;
   onMotion(cb: (e: import('../shared/types').MotionPush) => void): () => void;
+  // Ping line: current reading for the feature page.
+  pingNow(): Promise<{ ms: number | null; label: string } | null>;
   // "What's new" after an update.
   appVersion(): Promise<string>;
   // Whisper STT.

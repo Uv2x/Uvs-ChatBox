@@ -112,6 +112,10 @@ const api = {
   motionMicLevels: (): Promise<{ name: string; db: number }[]> =>
     ipcRenderer.invoke(IPC.MOTION_MIC_LEVELS),
   onMotion: (cb: (e: MotionPush) => void) => sub<MotionPush>(IPC.MOTION_EVENT, cb),
+  /** Current Ping-line reading: median ms (null = not answering) and what
+   *  it's measured to; null when a custom host is empty or invalid. */
+  pingNow: (): Promise<{ ms: number | null; label: string } | null> =>
+    ipcRenderer.invoke(IPC.PING_NOW),
   // ---- "What's new" ----
   appVersion: (): Promise<string> => ipcRenderer.invoke(IPC.APP_VERSION),
 

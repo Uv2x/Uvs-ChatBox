@@ -44,6 +44,8 @@ const DEFAULTS: AppSettings = {
     { id: 'weather', enabled: false, order: 10, template: '🌤️ {city} {temp}° {desc}' },
     { id: 'battery', enabled: false, order: 12, template: '{devices}' },
     { id: 'session', enabled: false, order: 13, template: '⏱️ in VR {session}' },
+    // Round trip to the VRChat instance's region (main/ping.ts).
+    { id: 'ping', enabled: false, order: 14, template: '📶 {ping}ms' },
   ],
   updateIntervalSec: 3,
   clock24h: true,
@@ -297,6 +299,8 @@ const DEFAULTS: AppSettings = {
   },
   // Per-session summary (time, worlds, people, songs) + local history.
   sessionRecap: { enabled: false, notify: true },
+  // What the 📶 {ping} line times: the instance's region by default.
+  ping: { mode: 'region' as const, host: '' },
   // Anthropic / Claude AI client. OFF by default — costs money. User
   // enables in Settings → AI by pasting an API key. Default model is
   // opus-4-7 (per Claude API skill guidance); haiku-4-5 is the cheap
@@ -641,6 +645,7 @@ export class SettingsStore {
         ...(base.sessionRecap ?? { enabled: false, notify: true }),
         ...(over.sessionRecap || {}),
       },
+      ping: { ...(base.ping ?? { mode: 'region' as const, host: '' }), ...(over.ping || {}) },
       // AI: shallow-merge each subkey so partial saves don't drop fields
       // we just added. `features` deep-merges separately so existing users
       // pick up new per-feature toggles on next load.
