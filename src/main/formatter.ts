@@ -269,7 +269,11 @@ export function formatChatbox(input: FormatInput): string {
             parts.push(`RAM ${stats.ramUsed}/${stats.ramTotal}GB`);
           }
           if ((pc?.showVram ?? true) && stats.vramTotal != null) {
-            parts.push(`VRAM ${stats.vramTotal}GB`);
+            parts.push(
+              stats.vramUsed != null
+                ? `VRAM ${stats.vramUsed}/${stats.vramTotal}GB`
+                : `VRAM ${stats.vramTotal}GB`,
+            );
           }
           if (parts.length > 0) lines.push(`🖥️ ${parts.join(' | ')}`);
         }

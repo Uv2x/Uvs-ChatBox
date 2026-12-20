@@ -13,6 +13,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.11',
+    date: '2026-12-20',
+    changes: [
+      '🖥️ PC Components shows your real graphics card, even with Quest Link or Virtual Desktop installed, and the GPU no longer drops out of the line when it’s idle.',
+      '💾 VRAM now shows how much is in use, like “VRAM 4.9/16GB”, and model names are shorter (“Ryzen 7 9800X3D”, “RTX 5060 Ti”).',
+      '⚡ Reading your PC stats is much lighter: one small helper instead of a dozen programs starting every few seconds.',
+    ],
+  },
+  {
     version: '1.1.10',
     date: '2026-12-20',
     changes: [

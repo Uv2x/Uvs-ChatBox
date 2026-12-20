@@ -2497,6 +2497,7 @@ app.on('window-all-closed', () => {
   if (sessionSongTimer) clearInterval(sessionSongTimer);
   overlay.stop();
   batterySvc.dispose();
+  sysStats.dispose();
   media.dispose();
   vrActivity.dispose();
   discord.stop();

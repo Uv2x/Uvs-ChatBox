@@ -1658,6 +1658,7 @@ export function App() {
                           id="pc"
                           title="PC Components"
                           desc="Shows how hard your CPU, GPU and memory are working in the chatbox. Pick which parts to include."
+                          noTemplate
                         />
                         <FeatGrid>
                           <FeatSection title="Parts">

@@ -481,6 +481,8 @@ export interface SystemStats {
   gpuTemp?: number;
   /** GPU dedicated VRAM in GB, when reported by the driver. */
   vramTotal?: number;
+  /** Dedicated VRAM in use, in GB (Windows GPU counters). */
+  vramUsed?: number;
   netDownMbps?: number;
   netUpMbps?: number;
   /** Human-readable hardware model strings (e.g. "RTX 5060 Ti"). Surfaced

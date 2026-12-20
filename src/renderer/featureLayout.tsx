@@ -73,6 +73,9 @@ export function FeatureHead(props: {
   /** Replaces the chatbox-line switch, or adds a switch to a feature that
    *  has no chatbox line (e.g. "Enable Discord presence"). */
   toggle?: HeadToggle;
+  /** The line is built from the page's own options, not a template, so the
+   *  header leaves the template box out. */
+  noTemplate?: boolean;
 }) {
   const ctl = useContext(ModuleControlsContext);
   const moduleId = FEATURE_TO_MODULE[props.id];
@@ -142,7 +145,7 @@ export function FeatureHead(props: {
         )}
       </header>
 
-      {mod && ctl && mod.enabled && (
+      {mod && ctl && mod.enabled && !props.noTemplate && (
         <div className="fh-tpl">
           <label className="fld">
             <span className="fld-label">Template</span>
