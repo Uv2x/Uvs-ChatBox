@@ -13,6 +13,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.13',
+    date: '2026-12-21',
+    changes: [
+      '🎶 New: Music Through Mic. Play Spotify and people near you in VRChat hear it with your voice. Only Spotify is sent, not your game or other apps, and nothing needs installing.',
+      '🎚️ Set how loud the music is for others, and it dips automatically while you talk so people can still hear you.',
+      '💡 For the best sound, turn off Noise Suppression in VRChat’s Audio & Voice settings. Uses the same mic and virtual cable as Movement Sounds.',
+      '🔊 Movement Sounds and the music share one mic mix with a limiter, so loud sounds don’t crackle.',
+    ],
+  },
+  {
     version: '1.1.12',
     date: '2026-12-21',
     changes: [
