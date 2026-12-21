@@ -297,6 +297,8 @@ const DEFAULTS: AppSettings = {
     sounds: {},
     custom: [] as { param: string }[],
   },
+  // Spotify mixed into the mic VRChat hears (same mic + cable as above).
+  micMusic: { enabled: false, volume: 0.3, duck: true },
   // Per-session summary (time, worlds, people, songs) + local history.
   sessionRecap: { enabled: false, notify: true },
   // What the 📶 {ping} line times: the instance's region by default.
@@ -640,6 +642,10 @@ export class SettingsStore {
           custom: [],
         }),
         ...(over.motionSounds || {}),
+      },
+      micMusic: {
+        ...(base.micMusic ?? { enabled: false, volume: 0.3, duck: true }),
+        ...(over.micMusic || {}),
       },
       sessionRecap: {
         ...(base.sessionRecap ?? { enabled: false, notify: true }),

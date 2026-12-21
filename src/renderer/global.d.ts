@@ -99,6 +99,10 @@ export interface ChatboxApi {
   motionSoundData(file: string): Promise<Uint8Array>;
   motionMicLevels(): Promise<{ name: string; db: number }[]>;
   onMotion(cb: (e: import('../shared/types').MotionPush) => void): () => void;
+  // Music through my mic.
+  micMusicConnect(): Promise<void>;
+  micMusicStatus(): Promise<import('../shared/types').MicMusicStatus>;
+  onMicMusicStatus(cb: (s: import('../shared/types').MicMusicStatus) => void): () => void;
   // Ping line: current reading for the feature page.
   pingNow(): Promise<{ ms: number | null; label: string } | null>;
   // "What's new" after an update.

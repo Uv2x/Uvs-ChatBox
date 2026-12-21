@@ -53,8 +53,10 @@ import { UpdateBanner } from './updateBanner';
 import { BatteryPanel, VrNotifyPanel, VrOverlayPanel, DiscordPanel } from './vrcoscPanels2';
 import { FriendAlertsPanel, SessionRecapPanel } from './socialPanels';
 import { MotionSoundsPanel } from './motionPanel';
+import { MicMusicPanel } from './micMusicPanel';
 import { PingPanel } from './pingPanel';
-import { useMotionSounds } from './motionSounds';
+import { useMicMix, useMotionSounds } from './motionSounds';
+import { useMicMusic } from './micMusic';
 import { NavIcon, FeatureIcon } from './icons';
 import {
   ArrowRight,
@@ -363,7 +365,11 @@ export function App() {
   }, []);
 
   // Movement sounds play app-wide (any tab, or hidden in the tray).
+  // The mic mix (Movement Sounds' mic route and Music through my mic share
+  // it), then what plays into it.
+  useMicMix(settings?.motionSounds, settings?.micMusic?.enabled);
   useMotionSounds(settings?.motionSounds);
+  useMicMusic(settings?.micMusic);
 
   /** Explicit "Save settings" action. Settings already auto-save on every
    *  change, but the button gives an obvious confirmation + a way to force
@@ -1817,6 +1823,9 @@ export function App() {
                       <FriendAlertsPanel settings={settings} onPersist={persist} />
                     )}
 
+                    {featureModule === 'micmusic' && (
+                      <MicMusicPanel settings={settings} onPersist={persist} />
+                    )}
                     {featureModule === 'motion' && (
                       <MotionSoundsPanel settings={settings} onPersist={persist} />
                     )}

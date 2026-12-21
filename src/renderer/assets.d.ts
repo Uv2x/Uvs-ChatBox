@@ -1,4 +1,9 @@
 // Let TypeScript understand static asset imports handled by Vite.
+/** A worker / worklet script bundled by Vite and emitted as a file (URL). */
+declare module '*?worker&url' {
+  const src: string;
+  export default src;
+}
 declare module '*.png' {
   const src: string;
   export default src;

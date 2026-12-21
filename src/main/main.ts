@@ -10,6 +10,7 @@ import {
   nativeImage,
   dialog,
   Notification,
+  MessageChannelMain,
   type IpcMainInvokeEvent,
 } from 'electron';
 import path from 'path';
@@ -46,6 +47,9 @@ import { VRNotifier, steamVrRunning } from './vrNotify';
 import { SessionRecorder, SessionHistory, recapNotifyText } from './sessionRecap';
 import { FriendAlerter } from './friendAlerts';
 import { MotionDetector } from './motion';
+// Music through my mic: captures Spotify on its own and streams it to the
+// page, which mixes it into the mic VRChat hears.
+import { MusicCapture } from './musicCapture';
 import { readMicLevels } from './micLevels';
 import { PingMonitor, pingTarget, type PingReading } from './ping';
 import { OverlayService, type OverlayButton } from './overlay';
@@ -154,6 +158,7 @@ const friendAlerts = new FriendAlerter({
 // Movement sounds: VRChat movement parameters -> walk/run/jump… events that
 // the renderer turns into sounds (it owns audio output + device choice).
 const motion = new MotionDetector(() => store.get().motionSounds);
+const musicCapture = new MusicCapture();
 const motionDir = (): string => path.join(app.getPath('userData'), 'motion-sounds');
 const MOTION_EXTS = ['mp3', 'wav', 'ogg', 'flac', 'm4a'];
 const MOTION_MAX_BYTES = 15 * 1024 * 1024;
@@ -1481,6 +1486,7 @@ function registerIpc(): void {
     reconfigureVrchatWatch(settings);
     reconfigureOverlay(settings);
     motion.setEnabled(settings.motionSounds?.enabled === true);
+    musicCapture.setEnabled(settings.micMusic?.enabled === true);
     reconfigureDiscord(settings);
     pushOverlayState();
     return true;
@@ -1513,6 +1519,7 @@ function registerIpc(): void {
     reconfigureVrchatWatch(fresh);
     reconfigureOverlay(fresh);
     motion.setEnabled(fresh.motionSounds?.enabled === true);
+    musicCapture.setEnabled(fresh.micMusic?.enabled === true);
     reconfigureDiscord(fresh);
     return fresh;
   });
@@ -1745,6 +1752,7 @@ function registerIpc(): void {
       reconfigureVrchatWatch(next);
       reconfigureOverlay(next);
       motion.setEnabled(next.motionSounds?.enabled === true);
+      musicCapture.setEnabled(next.micMusic?.enabled === true);
       reconfigureDiscord(next);
       log.info(`[settings] imported from ${filePaths[0]}`);
       return { ok: true, path: filePaths[0] };
@@ -1854,6 +1862,7 @@ function registerIpc(): void {
       weatherEnabled: moduleEnabled(s, 'weather') && s.weather?.enabled !== false,
       overlayRunning: overlay.isRunning(),
       discordStatus: () => discord.status(),
+      micMusicStatus: () => musicCapture.status(),
       probeLyrics: () => lyricsService.probe(),
       probeWeather: async () => {
         const w = await weatherSvc.get(s.weather?.query ?? '', s.weather?.auto ?? false);
@@ -1949,6 +1958,15 @@ function registerIpc(): void {
   // Windows recording levels (dB), so "through my mic" can undo the
   // virtual cable's boost (Steam Streaming Microphone is +30 dB).
   safeHandle(IPC.MOTION_MIC_LEVELS, null, () => readMicLevels());
+  // Music through my mic: a fresh MessagePort for the PCM stream. The page
+  // asks again whenever it rebuilds its mix; the old port is replaced.
+  safeHandle(IPC.MIC_MUSIC_CONNECT, null, (_input, event) => {
+    if (!win || event.sender !== win.webContents) throw new Error('not the app window');
+    const { port1, port2 } = new MessageChannelMain();
+    musicCapture.attach(port1);
+    event.sender.postMessage(IPC.MIC_MUSIC_PORT, null, [port2]);
+  });
+  safeHandle(IPC.MIC_MUSIC_GET_STATUS, null, () => musicCapture.status());
   safeHandle(IPC.PING_NOW, null, () => pinger.read(currentPingTarget(store.get())));
 
   safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
@@ -2557,6 +2575,10 @@ app.whenReady().then(async () => {
   });
   reconfigureVrchatWatch(settings);
   reconfigureOverlay(settings);
+  musicCapture.on('status', (st: import('../shared/types').MicMusicStatus) =>
+    win?.webContents.send(IPC.MIC_MUSIC_STATUS, st),
+  );
+  musicCapture.setEnabled(settings.micMusic?.enabled === true);
   discord.on('status', (s: { state: string; error: string }) =>
     win?.webContents.send(IPC.DISCORD_STATUS, s),
   );
@@ -2577,6 +2599,8 @@ app.whenReady().then(async () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  // Also here: a tray Quit may not pass through window-all-closed.
+  musicCapture.dispose();
 });
 
 app.on('window-all-closed', () => {
@@ -2599,6 +2623,7 @@ app.on('window-all-closed', () => {
   if (overlayRetry) clearInterval(overlayRetry);
   overlay.stop();
   vrNotifier.dispose();
+  musicCapture.dispose();
   batterySvc.dispose();
   sysStats.dispose();
   media.dispose();

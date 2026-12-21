@@ -360,6 +360,11 @@ export interface AppSettings {
    *  they last, the rest play once. Files live in userData/motion-sounds. */
   motionSounds?: MotionSoundsConfig;
 
+  /** Music through my mic: Spotify's audio (captured on its own, not the
+   *  whole PC) mixed into the mic that VRChat hears. Uses the same mic and
+   *  virtual cable as Movement Sounds (motionSounds.micId / cableId). */
+  micMusic?: MicMusicConfig;
+
   /** Ping line: what {ping} times. "region" follows the VRChat instance
    *  you're in, "internet" times 1.1.1.1, "custom" times `host`
    *  ("host" or "host:port", port 443 when left out). */
@@ -676,11 +681,40 @@ export const IPC = {
   MOTION_PICK_SOUND: 'motion:pickSound',
   MOTION_SOUND_DATA: 'motion:soundData',
   MOTION_MIC_LEVELS: 'motion:micLevels',
+  // ---- Music through my mic ----
+  /** Renderer → main (invoke): open a fresh PCM port; main replies by
+   *  posting MIC_MUSIC_PORT with the port attached. */
+  MIC_MUSIC_CONNECT: 'micMusic:connect',
+  MIC_MUSIC_PORT: 'micMusic:port', // main → renderer, carries a MessagePort
+  MIC_MUSIC_STATUS: 'micMusic:status', // pushed to renderer
+  MIC_MUSIC_GET_STATUS: 'micMusic:getStatus',
   // ---- Ping line: current reading for the feature page ----
   PING_NOW: 'ping:now',
   // ---- "What's new" after an update ----
   APP_VERSION: 'app:version',
 } as const;
+
+// ---- Music through my mic ----
+export interface MicMusicConfig {
+  enabled: boolean;
+  /** Music level in the mic mix, 0..1 (gain). */
+  volume: number;
+  /** Lower the music while you talk. */
+  duck: boolean;
+}
+
+/** What the capture helper is doing, for the feature page and System Check. */
+export type MicMusicStatus =
+  | { state: 'off' }
+  /** On, but waiting for the mic mix to be ready (no port yet). */
+  | { state: 'idle' }
+  /** Spotify isn't running; the helper attaches when it starts. */
+  | { state: 'waiting' }
+  /** Attached to Spotify. `silent`: nothing audible for ~2 s (paused). */
+  | { state: 'capturing'; silent: boolean }
+  /** `unsupported`: this Windows can't capture one app (needs Windows 11
+   *  or a recent Windows 10). */
+  | { state: 'error'; message: string; unsupported?: boolean };
 
 // ---- Movement sounds ----
 /** Built-in movements. walk / run loop while they last; the rest play once. */

@@ -168,29 +168,98 @@ export function useMicMixState(): MicMixState {
   );
 }
 
+// Two features use the mix: Movement Sounds (route 'mic') and Music through
+// my mic. It runs while either wants it and only rebuilds when the mic or
+// the cable changes, so turning one of them on or off never cuts your voice.
+// The mic and cable choices live in motionSounds (micId / cableId).
+
 interface Mix {
+  /** Which mic and cable it was built for. */
   key: string;
+  /** Bumped on every rebuild, so attached parts know to re-attach. */
+  gen: number;
   ctx: SinkContext;
   stream: MediaStream;
-  /** Every sound goes in here. */
+  /** Your microphone, as a node (music ducking listens to it). */
+  voice: MediaStreamAudioSourceNode;
+  /** Voice, sounds and music meet here: a limiter, so loud songs don't clip. */
+  bus: DynamicsCompressorNode;
+  /** Every Movement Sound goes in here. */
   sounds: GainNode;
-  /** What VRChat hears (voice + sounds), for the level meter. */
+  /** What VRChat hears (voice + sounds + music), for the level meter. */
   meter: AnalyserNode;
-  /** The sounds (not your voice) on your headphones, if asked for. */
-  monitor: SinkAudio | null;
+  /** Movement Sounds (not your voice) on your headphones, if asked for. */
+  monitor: { el: SinkAudio; dest: MediaStreamAudioDestinationNode; device: string } | null;
 }
 
+/** What the features want from the mix right now. Read when a queued sync
+ *  actually runs, so quick toggles collapse into one rebuild. */
+interface MixWant {
+  /** Movement Sounds settings: the mic, cable and headphone choices. */
+  cfg: MotionSoundsConfig;
+  /** Movement Sounds go to VRChat (on, route 'mic'). */
+  motion: boolean;
+  /** Music through my mic is on. */
+  music: boolean;
+}
+
+let want: MixWant = { cfg: MOTION_DEFAULT, motion: false, music: false };
 let mix: Mix | null = null;
+let mixGen = 0;
 /** Key of the last start that failed, so a volume change doesn't retry it. */
 let failedKey = '';
 let mixQueue: Promise<unknown> = Promise.resolve();
+const mixListeners = new Set<() => void>();
+
+/** Movement Sounds send to VRChat (and not to the speakers route). */
+const motionToMix = (cfg: MotionSoundsConfig) => cfg.enabled && cfg.route === 'mic';
+
+/** Called whenever the mix is built, rebuilt or closed. */
+export function onMixChange(f: () => void): () => void {
+  mixListeners.add(f);
+  return () => mixListeners.delete(f);
+}
+
+/** The running mix, for Music through my mic to plug into. */
+export function currentMix(): Pick<Mix, 'gen' | 'ctx' | 'voice' | 'bus' | 'meter'> | null {
+  return mix;
+}
+
+function setMix(m: Mix | null): void {
+  mix = m;
+  mixListeners.forEach((f) => f());
+}
+
+function closeMonitor(m: Mix): void {
+  if (!m.monitor) return;
+  m.monitor.el.pause();
+  m.monitor.el.srcObject = null;
+  try {
+    m.sounds.disconnect(m.monitor.dest);
+  } catch {
+    /* already gone */
+  }
+  m.monitor = null;
+}
+
+/** Movement Sounds on your headphones too (hearToo): attached and detached
+ *  without rebuilding the mix. `device` null = no monitor. */
+async function syncMonitor(m: Mix, device: string | null): Promise<void> {
+  if ((m.monitor?.device ?? null) === device) return;
+  closeMonitor(m);
+  if (device === null) return;
+  const dest = m.ctx.createMediaStreamDestination();
+  m.sounds.connect(dest);
+  const el = new Audio() as SinkAudio;
+  el.srcObject = dest.stream;
+  m.monitor = { el, dest, device };
+  await route(el, device);
+  void el.play().catch(() => undefined);
+}
 
 function closeMix(m: Mix): void {
+  closeMonitor(m);
   m.stream.getTracks().forEach((t) => t.stop());
-  if (m.monitor) {
-    m.monitor.pause();
-    m.monitor.srcObject = null;
-  }
   void m.ctx.close().catch(() => undefined);
 }
 
@@ -205,27 +274,62 @@ function micError(e: unknown): string {
   return `Couldn’t start: ${e instanceof Error ? e.message : String(e)}`;
 }
 
-/** Starts, restarts or stops the mic mix to match the settings. Calls run
- *  one at a time. `retry` tries again after a failure (devices changed). */
-function syncMix(cfg: MotionSoundsConfig, retry = false): Promise<void> {
+/** What Movement Sounds and Music through my mic want from the mix. Mounted
+ *  once (in App); the mix follows it. */
+export function useMicMix(
+  motion: MotionSoundsConfig | undefined,
+  musicOn: boolean | undefined,
+): void {
+  useEffect(() => {
+    void setMixWant(motion ?? MOTION_DEFAULT, musicOn === true);
+  }, [motion, musicOn]);
+
+  useEffect(() => {
+    // A re-plugged mic or cable can change device ids: try again.
+    const onDevices = () => void syncMix(true);
+    navigator.mediaDevices?.addEventListener('devicechange', onDevices);
+    return () => {
+      navigator.mediaDevices?.removeEventListener('devicechange', onDevices);
+      void setMixWant(MOTION_DEFAULT, false);
+    };
+  }, []);
+}
+
+function setMixWant(cfg: MotionSoundsConfig, music: boolean): Promise<void> {
+  want = { cfg, motion: motionToMix(cfg), music };
+  return syncMix(false);
+}
+
+/** Starts, restarts or stops the mic mix to match `want`. Calls run one at a
+ *  time. `retry` tries again after a failure (devices changed). */
+function syncMix(retry: boolean): Promise<void> {
   const run = async () => {
-    if (!cfg.enabled || cfg.route !== 'mic') {
+    const { cfg } = want;
+    if (!want.motion && !want.music) {
       failedKey = '';
-      if (mix) closeMix(mix);
-      mix = null;
+      if (mix) {
+        closeMix(mix);
+        setMix(null);
+      }
       if (micState.state !== 'off') setMicState({ state: 'off' });
       return;
     }
     const [outs, ins] = await Promise.all([listDevices('audiooutput'), listDevices('audioinput')]);
     const cable = resolveCable(cfg, outs);
     const micId = findDevice(ins, cfg.micId, cfg.micLabel);
-    const hear = cfg.hearToo ? findDevice(outs, cfg.outputDeviceId, cfg.outputLabel) : null;
-    const key = JSON.stringify([micId, cable?.deviceId ?? '', hear]);
-    if (mix?.key === key) return;
+    const hear =
+      want.motion && cfg.hearToo ? findDevice(outs, cfg.outputDeviceId, cfg.outputLabel) : null;
+    const key = JSON.stringify([micId, cable?.deviceId ?? '']);
+    if (mix?.key === key) {
+      await syncMonitor(mix, hear);
+      return;
+    }
     if (!mix && !retry && key === failedKey) return;
 
-    if (mix) closeMix(mix);
-    mix = null;
+    if (mix) {
+      closeMix(mix);
+      setMix(null);
+    }
     const fail = (error: string) => {
       failedKey = key;
       setMicState({ state: 'error', error });
@@ -272,30 +376,31 @@ function syncMix(cfg: MotionSoundsConfig, retry = false): Promise<void> {
       } catch {
         throw new Error(`couldn’t play into “${cable.label}”.`);
       }
-      // voice + sounds → trim → cable. The meter and the headphones get them
-      // before the trim, at the level VRChat ends up hearing.
+      // voice + sounds (+ music) → limiter → trim → cable. The meter gets
+      // them before the trim, at the level VRChat ends up hearing.
       const voice = ctx.createMediaStreamSource(stream);
       const sounds = ctx.createGain();
+      const bus = ctx.createDynamicsCompressor();
+      // A limiter just under full scale: only touches peaks that would clip
+      // (VRChat clips the voice, and a loud song would crackle).
+      bus.threshold.value = -1;
+      bus.knee.value = 0;
+      bus.ratio.value = 20;
+      bus.attack.value = 0.002;
+      bus.release.value = 0.1;
       const out = ctx.createGain();
       out.gain.value = trim;
-      out.connect(ctx.destination);
+      bus.connect(out).connect(ctx.destination);
       const meter = ctx.createAnalyser();
       meter.fftSize = 1024;
       for (const node of [voice, sounds]) {
-        node.connect(out);
+        node.connect(bus);
         node.connect(meter);
       }
-      let monitor: SinkAudio | null = null;
-      if (hear !== null) {
-        const dest = ctx.createMediaStreamDestination();
-        sounds.connect(dest);
-        monitor = new Audio() as SinkAudio;
-        monitor.srcObject = dest.stream;
-        await route(monitor, hear);
-        void monitor.play().catch(() => undefined);
-      }
       await ctx.resume().catch(() => undefined);
-      mix = { key, ctx, stream, sounds, meter, monitor };
+      const m: Mix = { key, gen: ++mixGen, ctx, stream, voice, bus, sounds, meter, monitor: null };
+      await syncMonitor(m, hear);
+      setMix(m);
       failedKey = '';
       setMicState({
         state: 'live',
@@ -344,7 +449,9 @@ interface Hookup {
 /** Sends an element into the mic mix (when it's running and `toMix`) or to
  *  the speakers route's output. */
 async function hookUp(el: SinkAudio, vol: number, sink: string, toMix: boolean): Promise<Hookup> {
-  const m = toMix ? mix : null;
+  // The mix can be running for Music through my mic alone: Movement Sounds
+  // only go in when their own route is "through my mic".
+  const m = toMix && want.motion ? mix : null;
   if (m) {
     const src = m.ctx.createMediaElementSource(el);
     const gain = m.ctx.createGain();
@@ -371,7 +478,7 @@ async function hookUp(el: SinkAudio, vol: number, sink: string, toMix: boolean):
 }
 
 /** Where sounds go right now; a playing loop is rebuilt when it changes. */
-const routeKey = (sink: string) => (mix ? `mix:${mix.key}` : `out:${sink}`);
+const routeKey = (sink: string) => (mix && want.motion ? `mix:${mix.gen}` : `out:${sink}`);
 
 async function playOnce(
   cfg: MotionSoundsConfig,
@@ -389,7 +496,7 @@ async function playOnce(
  *  With the mic mix on it goes to VRChat too; you hear it either way. */
 export async function previewSound(cfg: MotionSoundsConfig, s: MotionSound): Promise<void> {
   const sink = await resolveSink(cfg);
-  const live = mix !== null;
+  const live = mix !== null && want.motion;
   if (live) await playOnce(cfg, s, sink, true);
   // The mix's own monitor already plays it on your headphones.
   if (!live || !cfg.hearToo) await playOnce(cfg, s, sink, false);
@@ -457,10 +564,10 @@ export function useMotionSounds(cfg: MotionSoundsConfig | undefined): void {
     await el.play().catch(() => undefined);
   };
 
-  /** Re-check the mic mix and the output, then the loop. */
-  const refresh = async (retry: boolean) => {
+  /** Re-check the output, then the loop. (The mix itself follows useMicMix;
+   *  the loop re-routes through onMixChange.) */
+  const refresh = async () => {
     const c = cfgRef.current;
-    await syncMix(c, retry);
     const sink = await resolveSink(c);
     if (c !== cfgRef.current) return; // newer settings: their refresh follows
     sinkRef.current = sink;
@@ -470,7 +577,7 @@ export function useMotionSounds(cfg: MotionSoundsConfig | undefined): void {
   // Settings changed: new sounds / volume / route apply straight away.
   useEffect(() => {
     cfgRef.current = cfg ?? MOTION_DEFAULT;
-    void refresh(false);
+    void refresh();
     // refresh only reads refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cfg]);
@@ -488,14 +595,16 @@ export function useMotionSounds(cfg: MotionSoundsConfig | undefined): void {
         if (s) void playOnce(c, s, sinkRef.current);
       }
     });
-    // A re-plugged headset or cable can change device ids.
-    const onDevices = () => void refresh(true);
+    // A re-plugged headset can change device ids.
+    const onDevices = () => void refresh();
     navigator.mediaDevices?.addEventListener('devicechange', onDevices);
+    // The mix started, stopped or was rebuilt: re-route the walking loop.
+    const offMix = onMixChange(() => void syncLoop());
     return () => {
       off();
+      offMix();
       navigator.mediaDevices?.removeEventListener('devicechange', onDevices);
       stopLoop();
-      void syncMix(MOTION_DEFAULT);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

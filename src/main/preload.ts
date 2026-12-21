@@ -27,7 +27,15 @@ import type {
   SessionRecap,
   MotionLive,
   MotionPush,
+  MicMusicStatus,
 } from '../shared/types';
+
+// Music through my mic: main sends a MessagePort that carries the PCM. Ports
+// can't cross contextBridge, so hand it to the page with window.postMessage
+// (the page passes it on to its AudioWorklet).
+ipcRenderer.on(IPC.MIC_MUSIC_PORT, (e: IpcRendererEvent) => {
+  window.postMessage({ type: 'uvs-mic-music-port' }, '*', e.ports);
+});
 
 const sub = <T>(channel: string, cb: (payload: T) => void): (() => void) => {
   const handler = (_e: IpcRendererEvent, payload: T) => cb(payload);
@@ -112,6 +120,13 @@ const api = {
   motionMicLevels: (): Promise<{ name: string; db: number }[]> =>
     ipcRenderer.invoke(IPC.MOTION_MIC_LEVELS),
   onMotion: (cb: (e: MotionPush) => void) => sub<MotionPush>(IPC.MOTION_EVENT, cb),
+  // ---- Music through my mic ----
+  /** Ask main for a fresh PCM port; it arrives as a window 'message' event
+   *  { type: 'uvs-mic-music-port' } with the port in event.ports. */
+  micMusicConnect: (): Promise<void> => ipcRenderer.invoke(IPC.MIC_MUSIC_CONNECT),
+  micMusicStatus: (): Promise<MicMusicStatus> => ipcRenderer.invoke(IPC.MIC_MUSIC_GET_STATUS),
+  onMicMusicStatus: (cb: (s: MicMusicStatus) => void) =>
+    sub<MicMusicStatus>(IPC.MIC_MUSIC_STATUS, cb),
   /** Current Ping-line reading: median ms (null = not answering) and what
    *  it's measured to; null when a custom host is empty or invalid. */
   pingNow: (): Promise<{ ms: number | null; label: string } | null> =>

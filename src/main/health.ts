@@ -10,7 +10,7 @@
 // tasklist / netstat queries and a couple of small HTTPS probes.
 
 import { execFile } from 'child_process';
-import type { AppSettings, HealthCheck, QuestAdbState } from '../shared/types';
+import type { AppSettings, HealthCheck, MicMusicStatus, QuestAdbState } from '../shared/types';
 import type { LyricsStatus } from './lyrics';
 import { findRuntimeDir } from './vrActivity';
 
@@ -29,6 +29,7 @@ export interface HealthContext {
   weatherEnabled: boolean;
   overlayRunning: boolean;
   discordStatus: () => { state: string; error: string };
+  micMusicStatus: () => MicMusicStatus;
   probeLyrics: () => Promise<LyricsStatus>;
   probeWeather: () => Promise<{ available: boolean; city?: string }>;
   rescanAdb: () => Promise<QuestAdbState>;
@@ -349,6 +350,52 @@ export async function runSystemCheck(ctx: HealthContext): Promise<HealthCheck[]>
               status: 'error',
               detail: `Not connected${d.error ? ` (${d.error})` : ''} — retrying`,
             };
+        }
+      },
+    ],
+    [
+      'mic_music',
+      'Music through mic',
+      async () => {
+        const id = 'mic_music';
+        const label = 'Music through mic';
+        if (!s.micMusic?.enabled)
+          return { id, label, status: 'off', detail: 'Music Through Mic is off' };
+        const m = ctx.micMusicStatus();
+        switch (m.state) {
+          case 'capturing':
+            return {
+              id,
+              label,
+              status: 'ok',
+              detail: m.silent ? 'Connected to Spotify (paused)' : 'Sending Spotify to VRChat',
+            };
+          case 'waiting':
+            return {
+              id,
+              label,
+              status: 'warn',
+              detail: "Spotify isn't open",
+              fix: 'Open Spotify and play something.',
+            };
+          case 'idle':
+            return {
+              id,
+              label,
+              status: 'warn',
+              detail: 'Waiting for the mic and virtual cable',
+              fix: 'Pick your mic and a virtual cable in Features → Music Through Mic.',
+            };
+          case 'error':
+            return {
+              id,
+              label,
+              status: 'error',
+              detail: m.message,
+              ...(m.unsupported ? {} : { fix: 'Turn Music Through Mic off and on again.' }),
+            };
+          default:
+            return { id, label, status: 'off', detail: 'Not running' };
         }
       },
     ],

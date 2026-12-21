@@ -93,6 +93,123 @@ function MicMeter() {
   );
 }
 
+/** Your mic, the virtual cable, the VRChat steps and the mix status. Shared
+ *  by Movement Sounds and Music Through Mic: both use the same mix, and the
+ *  choices are saved in motionSounds (micId / cableId). */
+export function MicRouteFields(props: {
+  settings: AppSettings;
+  onPersist: Persist;
+  /** Status line while the mix is running. */
+  liveText: string;
+  /** Status line while it's off. */
+  offText: string;
+}) {
+  const { settings, onPersist } = props;
+  const cfg: MotionSoundsConfig = { ...MOTION_DEFAULT, ...(settings.motionSounds ?? {}) };
+  const outs = useAudioDevices('audiooutput');
+  const ins = useAudioDevices('audioinput');
+  const micState = useMicMixState();
+  const save = (patch: Partial<MotionSoundsConfig>) =>
+    onPersist({ ...settings, motionSounds: { ...cfg, ...patch } });
+
+  const cable = resolveCable(cfg, outs);
+  const partner = cable ? cablePartner(cable.label, ins) : undefined;
+  // The cable's own microphone end would feed the mix back into itself.
+  const mics = ins.filter((d) => !cable || deviceFamily(d.label) !== deviceFamily(cable.label));
+  const micId = findDevice(mics, cfg.micId, cfg.micLabel);
+  const micKnown = !cfg.micId || micId !== '';
+  const micName = mics.find((d) => d.deviceId === micId)?.label || 'the one you used before';
+  const cables = outs.filter((d) => isCable(d.label));
+  const others = outs.filter((d) => !isCable(d.label));
+
+  return (
+    <>
+      <div className="ms-fields">
+        <Field label="Your microphone">
+          <select
+            value={micId}
+            onChange={(e) => {
+              const d = mics.find((m) => m.deviceId === e.target.value);
+              save({ micId: e.target.value, micLabel: d?.label ?? '' });
+            }}
+          >
+            <option value="">Windows default</option>
+            {mics.map((d) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.label || 'Microphone'}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Virtual cable">
+          <select
+            value={cable?.deviceId ?? ''}
+            onChange={(e) => {
+              const d = outs.find((o) => o.deviceId === e.target.value);
+              save({ cableId: e.target.value, cableLabel: d?.label ?? '' });
+            }}
+          >
+            {!cable && <option value="">Pick a virtual cable…</option>}
+            {cables.map((d) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.label}
+              </option>
+            ))}
+            {others.length > 0 && (
+              <optgroup label="Other outputs">
+                {others.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>
+                    {d.label || 'Audio device'}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </Field>
+      </div>
+      {!micKnown && cfg.micLabel && (
+        <p className="ms-error">“{cfg.micLabel}” isn’t connected. Using Windows default.</p>
+      )}
+      {cables.length === 0 && (
+        <p className="ms-error">
+          No virtual cable found. Install the free VB-Audio Virtual Cable (or Steam, which adds
+          “Steam Streaming Microphone”), then pick it here.
+        </p>
+      )}
+
+      {cable && (
+        <ol className="ms-steps">
+          <li>
+            In VRChat, open Settings → Audio &amp; Voice and set your microphone to{' '}
+            <b>{partner?.label ?? `the recording end of “${cable.label}”`}</b>.
+          </li>
+          <li>
+            Keep Uv’s Chat Box running (minimized is fine): your voice now reaches VRChat through
+            it. Before you close it, or turn off both Movement Sounds’ mic route and Music Through
+            Mic, set VRChat’s microphone back to <b>{micName}</b>.
+          </li>
+        </ol>
+      )}
+
+      <div className={`ms-status ${micState.state}`}>
+        {micState.state === 'live' ? (
+          <>
+            <span className="ms-dot" />
+            <span className="ms-status-text">{props.liveText}</span>
+            <MicMeter />
+          </>
+        ) : micState.state === 'starting' ? (
+          <span className="ms-status-text">Starting…</span>
+        ) : micState.state === 'error' ? (
+          <span className="ms-error">{micState.error}</span>
+        ) : (
+          <span className="ms-status-text">{props.offText}</span>
+        )}
+      </div>
+    </>
+  );
+}
+
 /** An output device picker ('' = Windows default). */
 function OutputSelect(props: {
   outs: MediaDeviceInfo[];
@@ -212,8 +329,6 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
   const cfg: MotionSoundsConfig = { ...MOTION_DEFAULT, ...(settings.motionSounds ?? {}) };
   const live = useMotionLive();
   const outs = useAudioDevices('audiooutput');
-  const ins = useAudioDevices('audioinput');
-  const micState = useMicMixState();
   const [error, setError] = useState('');
 
   const save = (patch: Partial<MotionSoundsConfig>) =>
@@ -228,14 +343,6 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
     save({ custom: cfg.custom.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
 
   const viaMic = cfg.route === 'mic';
-  const cable = resolveCable(cfg, outs);
-  const partner = cable ? cablePartner(cable.label, ins) : undefined;
-  // The cable's own microphone end would feed the mix back into itself.
-  const mics = ins.filter((d) => !cable || deviceFamily(d.label) !== deviceFamily(cable.label));
-  const micId = findDevice(mics, cfg.micId, cfg.micLabel);
-  const micKnown = !cfg.micId || micId !== '';
-  const micName = mics.find((d) => d.deviceId === micId)?.label || 'the one you used before';
-  const cables = outs.filter((d) => isCable(d.label));
   const others = outs.filter((d) => !isCable(d.label));
 
   return (
@@ -369,92 +476,12 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
                 add sound to a real microphone, so the app mixes your mic and the sounds into a
                 virtual cable, and VRChat listens to that cable instead.
               </p>
-              <div className="ms-fields">
-                <Field label="Your microphone">
-                  <select
-                    value={micId}
-                    onChange={(e) => {
-                      const d = mics.find((m) => m.deviceId === e.target.value);
-                      save({ micId: e.target.value, micLabel: d?.label ?? '' });
-                    }}
-                  >
-                    <option value="">Windows default</option>
-                    {mics.map((d) => (
-                      <option key={d.deviceId} value={d.deviceId}>
-                        {d.label || 'Microphone'}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Virtual cable">
-                  <select
-                    value={cable?.deviceId ?? ''}
-                    onChange={(e) => {
-                      const d = outs.find((o) => o.deviceId === e.target.value);
-                      save({ cableId: e.target.value, cableLabel: d?.label ?? '' });
-                    }}
-                  >
-                    {!cable && <option value="">Pick a virtual cable…</option>}
-                    {cables.map((d) => (
-                      <option key={d.deviceId} value={d.deviceId}>
-                        {d.label}
-                      </option>
-                    ))}
-                    {others.length > 0 && (
-                      <optgroup label="Other outputs">
-                        {others.map((d) => (
-                          <option key={d.deviceId} value={d.deviceId}>
-                            {d.label || 'Audio device'}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                </Field>
-              </div>
-              {!micKnown && cfg.micLabel && (
-                <p className="ms-error">“{cfg.micLabel}” isn’t connected. Using Windows default.</p>
-              )}
-              {cables.length === 0 && (
-                <p className="ms-error">
-                  No virtual cable found. Install the free VB-Audio Virtual Cable (or Steam, which
-                  adds “Steam Streaming Microphone”), then pick it here.
-                </p>
-              )}
-
-              {cable && (
-                <ol className="ms-steps">
-                  <li>
-                    In VRChat, open Settings → Audio &amp; Voice and set your microphone to{' '}
-                    <b>{partner?.label ?? `the recording end of “${cable.label}”`}</b>.
-                  </li>
-                  <li>
-                    Keep Uv’s Chat Box running (minimized is fine): your voice now reaches VRChat
-                    through it. Before you close it or turn Movement Sounds off, set VRChat’s
-                    microphone back to <b>{micName}</b>.
-                  </li>
-                </ol>
-              )}
-
-              <div className={`ms-status ${micState.state}`}>
-                {micState.state === 'live' ? (
-                  <>
-                    <span className="ms-dot" />
-                    <span className="ms-status-text">
-                      Sending your mic and the sounds to VRChat
-                    </span>
-                    <MicMeter />
-                  </>
-                ) : micState.state === 'starting' ? (
-                  <span className="ms-status-text">Starting…</span>
-                ) : micState.state === 'error' ? (
-                  <span className="ms-error">{micState.error}</span>
-                ) : (
-                  <span className="ms-status-text">
-                    Off. Turn Movement Sounds on at the top of the page to start.
-                  </span>
-                )}
-              </div>
+              <MicRouteFields
+                settings={settings}
+                onPersist={onPersist}
+                liveText="Sending your mic and the sounds to VRChat"
+                offText="Off. Turn Movement Sounds on at the top of the page to start."
+              />
 
               <Check
                 checked={!!cfg.hearToo}
