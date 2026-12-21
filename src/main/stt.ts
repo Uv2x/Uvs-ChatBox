@@ -139,17 +139,24 @@ export class SpeechRecognizer extends EventEmitter {
     });
     this.ps = ps;
 
-    ps.stdout.on('data', (d) => this.handleStdout(d.toString()));
+    // Events from a recognizer that was already stopped (a quick stop then
+    // start) must not touch the new one: no stray phrases, and no
+    // "stopped" that would leave the new process running unseen.
+    ps.stdout.on('data', (d) => {
+      if (this.ps === ps) this.handleStdout(d.toString());
+    });
     ps.stderr.on('data', (d) => {
       log.warn('[stt] stderr:', d.toString().trim().slice(0, 400));
     });
     ps.on('error', (e) => {
       log.error('[stt] spawn error:', e);
+      if (this.ps !== ps) return;
       this.emit('event', { event: 'fatal', message: e.message } as SttEvent);
       this.ps = null;
     });
     ps.on('close', (code) => {
       log.info(`[stt] PowerShell exited code=${code}`);
+      if (this.ps !== ps && this.ps !== null) return;
       this.ps = null;
       this.stdoutBuf = '';
       this.emit('stopped');

@@ -318,6 +318,14 @@ export async function runSystemCheck(ctx: HealthContext): Promise<HealthCheck[]>
             return { id, label, status: 'ok', detail: 'Connected — presence is live' };
           case 'connecting':
             return { id, label, status: 'warn', detail: 'Connecting…' };
+          case 'no-id':
+            return {
+              id,
+              label,
+              status: 'warn',
+              detail: 'No Discord Application ID yet',
+              fix: 'Paste it in Features → Discord Presence.',
+            };
           case 'no-client':
             return {
               id,

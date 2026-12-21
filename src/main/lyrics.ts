@@ -35,6 +35,18 @@ const NEGATIVE_TTL_MS = 60 * 60 * 1000; //  1h
 /** Outage backoff: 15s, 30s, 60s, then capped at 2 min while LRCLib is down. */
 const BACKOFF_BASE_MS = 15_000;
 const BACKOFF_MAX_MS = 120_000;
+/** Every LRCLib request gives up after this long. A hung request used to
+ *  stall the chatbox tick that awaited it; a timeout now counts as an
+ *  outage (backoff, not cached as "no lyrics"). */
+const FETCH_TIMEOUT_MS = 8000;
+const USER_AGENT = 'uvs-chatbox/1.1 (+https://github.com/Uv2x/Uvs-ChatBox)';
+
+/** Short reason for a failed request, for the log and the panel warning. */
+function failReason(e: unknown): string {
+  const err = e as Error;
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return 'timed out';
+  return err?.message || 'network error';
+}
 
 interface CacheEntry {
   expires: number;
@@ -60,6 +72,130 @@ export interface LyricsStatus {
   retryInSec: number;
 }
 
+/** Parse an LRC body into sorted lines with absolute seconds. A timestamp
+ *  with no text is kept as an empty line: LRC uses those to mark where a
+ *  line ENDS (instrumental breaks, outros), so the previous line doesn't
+ *  stay up through the break. */
+export function parseLrc(lrc: string): LyricLine[] {
+  const out: LyricLine[] = [];
+  // [mm:ss.xx]text  or [mm:ss]text. Some lines have multiple [..] prefixes.
+  const tagRe = /\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+  for (const raw of lrc.split(/\r?\n/)) {
+    const text = raw
+      .replace(tagRe, '')
+      // Enhanced-LRC word timings: <mm:ss.xx> inside the line.
+      .replace(/<\d{1,2}:\d{1,2}(?:[.:]\d{1,3})?>/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    tagRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = tagRe.exec(raw)) !== null) {
+      const mm = Number(m[1]);
+      const ss = Number(m[2]);
+      const fracStr = m[3] ?? '0';
+      const frac = Number(fracStr.padEnd(3, '0').slice(0, 3)) / 1000;
+      out.push({ atSec: mm * 60 + ss + frac, text });
+    }
+  }
+  // Same timestamp twice: the line with text sorts last, so it wins.
+  out.sort((a, b) => a.atSec - b.atSec || Number(!!a.text) - Number(!!b.text));
+  // Only blank markers = no usable synced lyrics.
+  return out.some((l) => l.text) ? out : [];
+}
+
+/** YouTube video tags: "(Official Video)", "(Official Music Video)",
+ *  "(Lyrics)", "(Lyric Video)", "[Official Audio]", "(Audio)",
+ *  "(Visualizer)", "(MV)", "(Official HD Video)"… */
+const YT_TAG =
+  /\s*[([]\s*(?:official\s+)?(?:hd\s+|4k\s+)?(?:music\s+|lyrics?\s+)?(?:video|audio|visuali[sz]er|lyrics?|mv|m\/v)(?:\s+(?:hd|4k))?\s*[)\]]/gi;
+/** The same after a pipe: "Hello | Official Video". */
+const YT_PIPE_TAG =
+  /\s*[|｜]\s*(?:official\s+)?(?:music\s+|lyrics?\s+)?(?:video|audio|visuali[sz]er|lyrics?|mv)\b.*$/i;
+
+/** Strip metadata noise that prevents track matching against LRCLib.
+ *  Covers five classes of clutter:
+ *    1. Edition tags:    "(Remastered)", "(Single Version)", "- Radio Edit"
+ *    2. Featured artists: "(feat. X)", "(with Y)"
+ *    3. Soundtrack refs: "- From the '8 Mile' Soundtrack"
+ *    4. Edit / remix tags from YouTube/SoundCloud channels:
+ *       "- slowed", "- sped up", "- nightcore", "(lofi)", "(8d)", etc.
+ *       These come from uploads where the "artist" is the editor's
+ *       channel and the title carries the edit name. LRCLib indexes the
+ *       original tracks, not the edits.
+ *    5. YouTube video tags: "(Official Video)", "[Official Audio]",
+ *       "(Lyrics)", "| Official Video" … */
+export function cleanTitle(s: string): string {
+  return (
+    s
+      .replace(YT_TAG, '')
+      .replace(YT_PIPE_TAG, '')
+      // Generic " - tag.." trailing forms
+      .replace(
+        /\s*[-–—]\s*(Remastered|Remaster|From .*?Soundtrack.*|Single Version|Radio Edit|Live|Acoustic|Bonus Track|Deluxe|Slowed( and Reverb| \+ Reverb)?|Sped[\s-]?Up|Nightcore|Lofi|Lo-?Fi|8D|Bass Boosted|Reverb|Tiktok|TikTok Version|Extended|Official (?:Music |Lyric )?(?:Video|Audio)).*$/i,
+        '',
+      )
+      // Parenthetical or bracketed annotations
+      .replace(
+        /\s*\((Feat\.|feat\.|ft\.|with|Remastered|Remaster|Live|Acoustic|Slowed( and Reverb| \+ Reverb)?|Sped[\s-]?Up|Nightcore|Lofi|Lo-?Fi|8D|Bass Boosted|Reverb).*?\)/gi,
+        '',
+      )
+      .replace(
+        /\s*\[(Feat\.|feat\.|ft\.|with|Remastered|Remaster|Live|Acoustic|Slowed( and Reverb| \+ Reverb)?|Sped[\s-]?Up|Nightcore|Lofi|Lo-?Fi|8D|Bass Boosted|Reverb).*?\]/gi,
+        '',
+      )
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+  );
+}
+
+export function cleanArtist(s: string): string {
+  return s
+    .replace(/\s*(feat\.|featuring|ft\.)\s+.*$/i, '')
+    .split(/[,&;]| x /i)[0]!
+    .trim();
+}
+
+/** YouTube channel names as artists: "Adele - Topic" → "Adele",
+ *  "TaylorSwiftVEVO" → "Taylor Swift". Anything else is returned as-is. */
+export function cleanChannel(s: string): string {
+  const a = s.trim();
+  if (/\s+-\s+Topic$/i.test(a)) return a.replace(/\s+-\s+Topic$/i, '').trim();
+  if (/.vevo$/i.test(a)) {
+    return a
+      .replace(/\s*vevo$/i, '')
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .trim();
+  }
+  return a;
+}
+
+const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/** The artist + title to look up, from what the media session reported.
+ *  YouTube uploads often carry "Artist - Title (Official Video)" as the
+ *  title and a channel as the artist. The title is split at " - " only
+ *  when that's safe: the artist is a VEVO channel or missing, or the part
+ *  before the dash IS the artist ("Adele" / "Adele - Hello"). */
+export function cleanTrack(artist: string, title: string): { artist: string; title: string } {
+  const channel = cleanChannel(artist);
+  let a = channel;
+  let t = cleanTitle(title);
+  const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(t);
+  if (m) {
+    const left = m[1]!.trim();
+    const noArtist = !channel || /^unknown( artist)?$/i.test(channel);
+    const vevo = /.vevo$/i.test(artist.trim());
+    const same =
+      squash(cleanArtist(left)) !== '' &&
+      squash(cleanArtist(left)) === squash(cleanArtist(channel));
+    if (noArtist || vevo || same) {
+      a = left;
+      t = cleanTitle(m[2]!);
+    }
+  }
+  return { artist: cleanArtist(a), title: t };
+}
+
 export class LyricsService {
   private cache = new Map<string, CacheEntry>();
   private inflight = new Map<string, Promise<LyricsTrack | null>>();
@@ -83,13 +219,13 @@ export class LyricsService {
   async probe(): Promise<LyricsStatus> {
     try {
       const res = await fetch('https://lrclib.net/api/get?artist_name=Adele&track_name=Hello', {
-        headers: { 'User-Agent': 'uvs-chatbox/1.1 (+https://github.com/Uv2x/Uvs-ChatBox)' },
-        signal: AbortSignal.timeout(8000),
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (res.status >= 500 || res.status === 429) this.noteDown(`HTTP ${res.status}`);
       else this.noteUp();
     } catch (e) {
-      this.noteDown((e as Error).message || 'network error');
+      this.noteDown(failReason(e));
     }
     return this.status();
   }
@@ -130,65 +266,6 @@ export class LyricsService {
     return `${artist.trim().toLowerCase()}::${title.trim().toLowerCase()}`;
   }
 
-  /** Parse an LRC body into sorted lines with absolute seconds. */
-  private parseLrc(lrc: string): LyricLine[] {
-    const out: LyricLine[] = [];
-    // [mm:ss.xx]text  or [mm:ss]text. Some lines have multiple [..] prefixes.
-    const tagRe = /\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
-    for (const raw of lrc.split(/\r?\n/)) {
-      const text = raw.replace(tagRe, '').trim();
-      if (!text) continue;
-      tagRe.lastIndex = 0;
-      let m: RegExpExecArray | null;
-      while ((m = tagRe.exec(raw)) !== null) {
-        const mm = Number(m[1]);
-        const ss = Number(m[2]);
-        const fracStr = m[3] ?? '0';
-        const frac = Number(fracStr.padEnd(3, '0').slice(0, 3)) / 1000;
-        out.push({ atSec: mm * 60 + ss + frac, text });
-      }
-    }
-    out.sort((a, b) => a.atSec - b.atSec);
-    return out;
-  }
-
-  /** Strip metadata noise that prevents track matching against LRCLib.
-   *  Covers four classes of clutter:
-   *    1. Edition tags:    "(Remastered)", "(Single Version)", "- Radio Edit"
-   *    2. Featured artists: "(feat. X)", "(with Y)"
-   *    3. Soundtrack refs: "- From the '8 Mile' Soundtrack"
-   *    4. Edit / remix tags from YouTube/SoundCloud channels:
-   *       "- slowed", "- sped up", "- nightcore", "(lofi)", "(8d)", etc.
-   *       These come from uploads where the "artist" is the editor's
-   *       channel and the title carries the edit name. LRCLib indexes the
-   *       original tracks, not the edits. */
-  private cleanTitle(s: string): string {
-    return (
-      s
-        // Generic " - tag.." trailing forms
-        .replace(
-          /\s*[-–—]\s*(Remastered|Remaster|From .*?Soundtrack.*|Single Version|Radio Edit|Live|Acoustic|Bonus Track|Deluxe|Slowed( and Reverb| \+ Reverb)?|Sped[\s-]?Up|Nightcore|Lofi|Lo-?Fi|8D|Bass Boosted|Reverb|Tiktok|TikTok Version|Extended).*$/i,
-          '',
-        )
-        // Parenthetical or bracketed annotations
-        .replace(
-          /\s*\((Feat\.|feat\.|ft\.|with|Remastered|Remaster|Live|Acoustic|Slowed( and Reverb| \+ Reverb)?|Sped[\s-]?Up|Nightcore|Lofi|Lo-?Fi|8D|Bass Boosted|Reverb).*?\)/gi,
-          '',
-        )
-        .replace(
-          /\s*\[(Feat\.|feat\.|ft\.|with|Remastered|Remaster|Live|Acoustic|Slowed( and Reverb| \+ Reverb)?|Sped[\s-]?Up|Nightcore|Lofi|Lo-?Fi|8D|Bass Boosted|Reverb).*?\]/gi,
-          '',
-        )
-        .trim()
-    );
-  }
-  private cleanArtist(s: string): string {
-    return s
-      .replace(/\s*(feat\.|featuring|ft\.)\s+.*$/i, '')
-      .split(/[,&;]| x /i)[0]!
-      .trim();
-  }
-
   /** Normalize a title for equality comparison: lowercase, strip everything
    *  that isn't a word character or whitespace, collapse runs of space. */
   private normalizeTitle(s: string): string {
@@ -203,7 +280,8 @@ export class LyricsService {
     const url = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`;
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': 'uvs-chatbox/1.1 (+https://github.com/Uv2x/Uvs-ChatBox)' },
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!res.ok) return this.nonOk(res.status, '/api/get');
       this.noteUp();
@@ -211,13 +289,14 @@ export class LyricsService {
         syncedLyrics?: string | null;
         plainLyrics?: string | null;
       };
-      const synced = data.syncedLyrics ? this.parseLrc(data.syncedLyrics) : [];
+      const synced = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
       const plain = (data.plainLyrics ?? null) || null;
       if (synced.length === 0 && !plain) return MISS;
       return { track: { artist, title, synced, plain }, unavailable: false };
     } catch (e) {
-      // Network failure / DNS / TLS — the service is unreachable, not "no lyrics".
-      this.noteDown((e as Error).message || 'network error');
+      // Network failure / DNS / TLS / timeout — the service is unreachable,
+      // not "no lyrics".
+      this.noteDown(failReason(e));
       return DOWN;
     }
   }
@@ -242,7 +321,8 @@ export class LyricsService {
     const url = `https://lrclib.net/api/search?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`;
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': 'uvs-chatbox/1.1 (+https://github.com/Uv2x/Uvs-ChatBox)' },
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!res.ok) return this.nonOk(res.status, '/api/search');
       this.noteUp();
@@ -308,7 +388,7 @@ export class LyricsService {
 
       // Among survivors prefer more synced lines.
       const ranked = pool
-        .map((r) => ({ r, synced: r.syncedLyrics ? this.parseLrc(r.syncedLyrics) : [] }))
+        .map((r) => ({ r, synced: r.syncedLyrics ? parseLrc(r.syncedLyrics) : [] }))
         .sort((a, b) => b.synced.length - a.synced.length);
       const best = ranked[0];
       if (!best) return MISS;
@@ -327,8 +407,8 @@ export class LyricsService {
         unavailable: false,
       };
     } catch (e) {
-      // Network failure — the service is unreachable, not "no lyrics".
-      this.noteDown((e as Error).message || 'network error');
+      // Network failure / timeout — the service is unreachable, not "no lyrics".
+      this.noteDown(failReason(e));
       return DOWN;
     }
   }
@@ -358,14 +438,15 @@ export class LyricsService {
 
     const p = (async (): Promise<LyricsTrack | null> => {
       try {
-        const artistClean = this.cleanArtist(artist);
-        const titleClean = this.cleanTitle(title);
+        // Cleaned values: "feat.", "Remastered", YouTube tags and channel
+        // names stripped, "Artist - Title" uploads split (see cleanTrack).
+        const { artist: artistClean, title: titleClean } = cleanTrack(artist, title);
 
         // 1) Exact get with raw values.
         let r = await this.tryGet(artist, title);
         if (r.unavailable) return null; // outage: don't cache, don't keep hammering
         let track = r.track;
-        // 2) Exact get with cleaned values (handles "feat.", "Remastered", etc).
+        // 2) Exact get with cleaned values.
         if (!track && (artistClean !== artist || titleClean !== title)) {
           log.info(`[lyrics] retry get with cleaned: "${artistClean} — ${titleClean}"`);
           r = await this.tryGet(artistClean, titleClean);
@@ -414,7 +495,9 @@ export class LyricsService {
   }
 
   /** Pick the synced line for a given playback position. Returns null if no
-   *  synced lyrics are loaded or position is before the first line. */
+   *  synced lyrics are loaded or position is before the first line, and ''
+   *  during an instrumental break (a blank LRC timestamp) — callers treat a
+   *  falsy line as "no lyric right now". */
   getCurrentLine(track: LyricsTrack | null, positionSec: number): string | null {
     if (!track || track.synced.length === 0) return null;
     // Binary search would be overkill — synced lyric counts are small.

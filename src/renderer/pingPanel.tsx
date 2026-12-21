@@ -57,6 +57,14 @@ export function PingPanel(props: { settings: AppSettings; onPersist: Persist }) 
   const cfg = settings.ping ?? PING_DEFAULT;
   const mode = MODES.find((m) => m.id === cfg.mode) ?? MODES[0]!;
   const save = (patch: Partial<PingCfg>) => onPersist({ ...settings, ping: { ...cfg, ...patch } });
+  // The server box saves when you leave it (or press Enter), not on every
+  // key: each save used to time every half-typed name ("e", "ex", …).
+  const [draft, setDraft] = useState(cfg.host);
+  useEffect(() => setDraft(cfg.host), [cfg.host]);
+  const commitHost = () => {
+    const host = draft.trim();
+    if (host !== cfg.host) save({ host });
+  };
   const lineOn = settings.modules.some((m) => m.id === 'ping' && m.enabled);
   const r = useReading(`${cfg.mode}|${cfg.host}|${lineOn}`);
 
@@ -86,10 +94,14 @@ export function PingPanel(props: { settings: AppSettings; onPersist: Persist }) 
             <Field label="Server">
               <input
                 className="mono"
-                value={cfg.host}
+                value={draft}
                 placeholder="example.com or 203.0.113.7:27015"
                 spellCheck={false}
-                onChange={(e) => save({ host: e.target.value })}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={commitHost}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitHost();
+                }}
               />
             </Field>
           )}
@@ -98,7 +110,11 @@ export function PingPanel(props: { settings: AppSettings; onPersist: Persist }) 
             {r === undefined ? (
               <span className="ms-status-text">Measuring…</span>
             ) : r === null ? (
-              <span className="ms-status-text">Type a server to time.</span>
+              <span className={cfg.host ? 'ms-error' : 'ms-status-text'}>
+                {cfg.host
+                  ? 'Can’t read that address. Try a name like example.com, or an IP with a port.'
+                  : 'Type a server to time.'}
+              </span>
             ) : r.ms == null ? (
               <span className="ms-error">
                 {r.label ? `${r.label} isn’t answering` : 'Can’t measure right now'}. The line shows

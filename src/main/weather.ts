@@ -6,8 +6,10 @@
 //
 // Cadence: a hot snapshot is cached for 30 minutes — VRChat's chatbox does not
 // need second-by-second weather, and the free tier is rate-limited. A second
-// 30-min cache for the geocoder result keeps lookups for the user's city to
-// one outbound call per ~5 hours of session.
+// cache for the geocoder result keeps lookups for the user's city to one
+// outbound call per ~5 hours of session. A failed lookup is remembered for 5
+// minutes, every request times out after 5 s, and a refresh that is due or
+// fails keeps showing the last good reading while it is under 2 hours old.
 //
 // Returns a tiny shape so the formatter can interpolate {tempC}, {tempF},
 // {desc}, {city}, {code} into the template freely.
@@ -56,49 +58,96 @@ function describeWmo(code: number): string {
   return 'Unknown';
 }
 
+/** Every request gives up after this, so a hung connection can't hold up the
+ *  chatbox tick that asked. */
+const FETCH_TIMEOUT_MS = 5000;
+const HEADERS = { 'User-Agent': 'UvsChatBox/1.0' };
+
 export class WeatherProvider {
-  private cached: WeatherSnapshot | null = null;
+  /** Last good snapshot and the query (lower-case, or "auto") it is for. */
+  private cached: { key: string; snap: WeatherSnapshot } | null = null;
   private geoCache: { query: string; hit: GeoHit; at: number } | null = null;
   /** IP-derived location cache. Location barely moves, so cache it for a few
    *  hours to avoid hitting the geo-IP service on every weather refresh. */
   private ipCache: { hit: GeoHit; at: number } | null = null;
+  /** When each query last failed (unknown city, offline, rate limit). */
+  private failedAt = new Map<string, number>();
+  private inFlight: { key: string; p: Promise<WeatherSnapshot> } | null = null;
   private static readonly TTL_MS = 30 * 60_000;
   private static readonly GEO_TTL_MS = 5 * 60 * 60_000;
   private static readonly IP_TTL_MS = 3 * 60 * 60_000;
+  // The chatbox asks every few seconds; without this a misspelled city or a
+  // dropped connection meant one or two requests on every tick.
+  private static readonly FAIL_TTL_MS = 5 * 60_000;
+  // An older reading is still better than no weather line, up to a point.
+  private static readonly STALE_MS = 2 * 60 * 60_000;
 
   /** Get a snapshot — possibly cached.
    *  @param query City / postcode / zip. Ignored when `auto` is true.
    *  @param auto  Resolve the location from the user's IP address instead. */
   async get(query: string, auto = false): Promise<WeatherSnapshot> {
-    try {
-      // Resolve the target location: IP-based when auto, otherwise geocode
-      // the user's typed query.
-      let geo: GeoHit | null;
-      if (auto) {
-        geo = await this.resolveIpLocation();
-        if (!geo) return this.unavailable('auto');
-      } else {
-        const q = (query || '').trim();
-        if (!q) return this.unavailable('');
-        geo = await this.geocode(q);
-        if (!geo) return this.unavailable(q);
-      }
-      // 30-minute cache on the current-weather snapshot, keyed by resolved city.
-      const now = Date.now();
-      if (
-        this.cached &&
-        this.cached.city.toLowerCase() === geo.name.toLowerCase() &&
-        now - this.cached.fetchedAt < WeatherProvider.TTL_MS
-      ) {
-        return this.cached;
-      }
-      const snap = await this.fetchCurrent(geo);
-      this.cached = snap;
-      return snap;
-    } catch (e) {
-      log.warn('[weather] fetch failed:', (e as Error).message);
-      return this.unavailable(auto ? 'auto' : query);
+    const q = (query || '').trim();
+    if (!auto && !q) return this.unavailable('');
+    const key = auto ? 'auto' : q.toLowerCase();
+    const now = Date.now();
+    const good = this.cached?.key === key ? this.cached.snap : null;
+    const age = good ? now - good.fetchedAt : Infinity;
+    if (good && age < WeatherProvider.TTL_MS) return good;
+
+    // Failed a moment ago: don't ask again yet.
+    const failed = this.failedAt.get(key);
+    if (failed !== undefined && now - failed < WeatherProvider.FAIL_TTL_MS) {
+      return this.fallback(key, auto ? 'auto' : q);
     }
+
+    // Due for a refresh but holding a recent reading: show that and refresh
+    // in the background instead of making the chatbox wait for the network.
+    const p = this.refresh(key, q, auto);
+    if (good && age < WeatherProvider.STALE_MS) return good;
+    return p;
+  }
+
+  /** One fetch per query at a time; the result (or failure) is remembered. */
+  private refresh(key: string, q: string, auto: boolean): Promise<WeatherSnapshot> {
+    if (this.inFlight?.key === key) return this.inFlight.p;
+    const p = this.fetchFor(q, auto)
+      .then(
+        (snap) => {
+          this.cached = { key, snap };
+          this.failedAt.delete(key);
+          return snap;
+        },
+        (e: unknown) => {
+          log.warn('[weather] fetch failed:', (e as Error)?.message ?? e);
+          const now = Date.now();
+          for (const [k, at] of this.failedAt) {
+            if (now - at >= WeatherProvider.FAIL_TTL_MS) this.failedAt.delete(k);
+          }
+          this.failedAt.set(key, now);
+          return this.fallback(key, auto ? 'auto' : q);
+        },
+      )
+      .finally(() => {
+        if (this.inFlight?.p === p) this.inFlight = null;
+      });
+    this.inFlight = { key, p };
+    return p;
+  }
+
+  /** The last good snapshot for this query while it is under STALE_MS old,
+   *  else "unavailable". */
+  private fallback(key: string, label: string): WeatherSnapshot {
+    const good = this.cached?.key === key ? this.cached.snap : null;
+    if (good && Date.now() - good.fetchedAt < WeatherProvider.STALE_MS) return good;
+    return this.unavailable(label);
+  }
+
+  /** Resolve the location (IP-based when auto, otherwise geocode the typed
+   *  query) and fetch its current weather. Throws on any failure. */
+  private async fetchFor(q: string, auto: boolean): Promise<WeatherSnapshot> {
+    const geo = auto ? await this.resolveIpLocation() : await this.geocode(q);
+    if (!geo) throw new Error(auto ? 'no location for this IP' : `place not found: ${q}`);
+    return this.fetchCurrent(geo);
   }
 
   /** Resolve the user's approximate location from their public IP via
@@ -110,7 +159,8 @@ export class WeatherProvider {
       return this.ipCache.hit;
     }
     const res = await fetch('https://ipapi.co/json/', {
-      headers: { 'User-Agent': 'UvsChatBox/1.0' },
+      headers: HEADERS,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`ip-geo http ${res.status}`);
     const j = (await res.json()) as {
@@ -155,7 +205,10 @@ export class WeatherProvider {
       return this.geoCache.hit;
     }
     const url = `https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=${encodeURIComponent(query)}`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'UvsChatBox/1.0' } });
+    const res = await fetch(url, {
+      headers: HEADERS,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) throw new Error(`geocode http ${res.status}`);
     const j: unknown = await res.json();
     const results = (j as { results?: unknown[] }).results;
@@ -174,7 +227,10 @@ export class WeatherProvider {
 
   private async fetchCurrent(geo: GeoHit): Promise<WeatherSnapshot> {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${geo.latitude}&longitude=${geo.longitude}&current=temperature_2m,weather_code,wind_speed_10m`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'UvsChatBox/1.0' } });
+    const res = await fetch(url, {
+      headers: HEADERS,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) throw new Error(`weather http ${res.status}`);
     const j = (await res.json()) as {
       current?: { temperature_2m?: number; weather_code?: number; wind_speed_10m?: number };

@@ -5,8 +5,10 @@
 // Spotify panel renders a live preview of each style.
 //
 // Width is in "segments" (not chars): styles with a knob/arrow head add one
-// extra glyph, brackets add two. All glyphs are single code points, and the
-// OSC layer counts code points for the 144 cap, so budget stays predictable.
+// extra glyph, brackets add two. VRChat's 144 limit (and the OSC layer's
+// clamp) counts UTF-16 units, not glyphs: most glyphs here are 1 unit, but
+// the emoji — every moon and the knob's 🔘 — are 2 units each, so a 20-wide
+// moons bar costs 40 of the 144.
 
 export type BarStyle = 'knob' | 'blocks' | 'dots' | 'arrow' | 'brackets' | 'moons';
 

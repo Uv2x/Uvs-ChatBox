@@ -4,9 +4,9 @@
 // Clips) so the diff against App.tsx stays minimal — App.tsx just imports
 // and renders these by featureModule id.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AppSettings } from '../shared/types';
-import { WhisperCapture } from './whisperCapture';
+import { whisperCapture } from './whisperCapture';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 
 type Persist = (next: AppSettings) => void;
@@ -75,7 +75,7 @@ export function WeatherPanel(props: {
             checked={!!cfg.auto}
             onChange={(auto) => save({ auto })}
             label="Auto-detect my location"
-            hint="From your IP address — no typing needed."
+            hint="Asks ipapi.co for your approximate city from your IP address — no typing needed. The {city} token shows that city to everyone in the instance."
           />
           <div className="fld-row">
             <Field label="City / postcode / zip" className="grow">
@@ -246,11 +246,13 @@ export function WhisperPanel(props: {
     modelChoice: 'tiny.en' as ModelChoice,
     language: 'auto',
   };
-  const [running, setRunning] = useState(false);
+  // Mic capture lives in the whisperCapture singleton (started by main's
+  // 'ready' event from any start path); this panel only mirrors it.
+  const [running, setRunning] = useState(whisperCapture.isRunning());
+  const [starting, setStarting] = useState(whisperCapture.isStarting());
   const [dlState, setDlState] = useState<{ model: string; got: number; total: number } | null>(
     null,
   );
-  const captureRef = useRef<WhisperCapture | null>(null);
   const [lastPhrase, setLastPhrase] = useState('');
   const [error, setError] = useState('');
 
@@ -274,37 +276,38 @@ export function WhisperPanel(props: {
     return off;
   }, [flash]);
 
+  // Mirror the capture singleton (mic on/off, mic errors).
+  useEffect(
+    () =>
+      whisperCapture.subscribe(() => {
+        setRunning(whisperCapture.isRunning());
+        setStarting(whisperCapture.isStarting());
+        const err = whisperCapture.lastError();
+        if (err) setError(err);
+      }),
+    [],
+  );
+
   // Subscribe to STT events for live feedback while the Whisper engine runs.
   useEffect(() => {
     if (engine !== 'whisper') return;
     const off = window.chatbox.onSpeechEvent((e) => {
       const ev = e as { event?: string; text?: string; message?: string };
       if (ev.event === 'phrase' && ev.text) setLastPhrase(ev.text);
-      if (ev.event === 'error') setError(ev.message ?? '');
-      if (ev.event === 'stopped') setRunning(false);
+      if (ev.event === 'error' || ev.event === 'fatal') setError(ev.message ?? '');
     });
     return off;
   }, [engine]);
 
+  // Main starts the engine and reports 'ready'; the capture singleton opens
+  // the mic on that, the same as for the mic button and the VR overlay.
   const startWhisper = async () => {
     setError('');
-    try {
-      const cap = new WhisperCapture();
-      await cap.start();
-      captureRef.current = cap;
-      await window.chatbox.startSpeechToText();
-      setRunning(true);
-    } catch (e) {
-      setError((e as Error).message);
-      captureRef.current?.stop();
-      captureRef.current = null;
-    }
+    await window.chatbox.startSpeechToText();
   };
   const stopWhisper = async () => {
-    captureRef.current?.stop();
-    captureRef.current = null;
+    whisperCapture.stop();
     await window.chatbox.stopSpeechToText();
-    setRunning(false);
   };
 
   const downloadModel = async () => {
@@ -406,12 +409,17 @@ export function WhisperPanel(props: {
 
           <h4 className="mt">Control</h4>
           <div className="row">
-            <button className="btn" onClick={running ? stopWhisper : startWhisper}>
-              {running ? '■ Stop' : '🎙️ Start Whisper'}
+            <button className="btn" onClick={running || starting ? stopWhisper : startWhisper}>
+              {running || starting ? '■ Stop' : '🎙️ Start Whisper'}
             </button>
-            {running && <span className="small muted">Capturing mic at 16 kHz mono…</span>}
+            {starting && <span className="small muted">Opening the microphone…</span>}
+            {running && <span className="small muted">Listening…</span>}
           </div>
-          <div className="row mt">
+          <p className="small muted">
+            The mic button next to Send and the VR overlay&apos;s Dictate button use Whisper too
+            while it&apos;s selected.
+          </p>
+          <div className="row">
             <span className="small muted">Last phrase:</span>
             <span className="stt-heard">
               {lastPhrase ? `"${lastPhrase}"` : <em className="muted">(none yet)</em>}
@@ -429,6 +437,43 @@ export function WhisperPanel(props: {
 }
 
 // ---------- ChatBox Clip system (Phase 2) ---------------------------------
+
+/** Tokens a clip's text can use (filled in by main's clip picker). */
+const CLIP_TOKENS = [
+  'time',
+  'title',
+  'artist',
+  'album',
+  'musicPlaying',
+  'cpuLoad',
+  'gpuLoad',
+  'ramUsed',
+  'ramTotal',
+  'cpuTemp',
+  'gpuTemp',
+  'vramUsed',
+  'vramTotal',
+  'netDown',
+  'netUp',
+  'afk',
+  'idle',
+  'muted',
+  'deafened',
+  'city',
+  'temp',
+  'tempC',
+  'tempF',
+  'desc',
+  'session',
+  'percent',
+  'charging',
+  'devices',
+  'ping',
+  'region',
+  'world',
+  'playerCount',
+  'instanceType',
+];
 
 export function ClipsPanel(props: { settings: AppSettings; onPersist: Persist }) {
   const { settings, onPersist } = props;
@@ -461,7 +506,7 @@ export function ClipsPanel(props: { settings: AppSettings; onPersist: Persist })
       <FeatureHead
         id="clips"
         title="ChatBox Clips"
-        desc="Each clip is a chatbox line with a priority and an optional condition. Every tick, the highest-priority clip whose condition is true is sent."
+        desc="Each clip is a chatbox line with a priority and an optional condition. Each time the chatbox updates, the highest-priority clip whose condition is true is sent."
         toggle={{
           on: cfg.enabled,
           onChange: (enabled) => save({ enabled }),
@@ -470,23 +515,16 @@ export function ClipsPanel(props: { settings: AppSettings; onPersist: Persist })
       />
 
       <FeatGrid>
-        <FeatSection title="Timing">
-          <Field label="Tick interval (seconds)" className="narrow">
-            <input
-              type="number"
-              min={1}
-              max={60}
-              value={cfg.tickSec}
-              onChange={(e) => save({ tickSec: Math.max(1, Number(e.target.value) || 4) })}
-            />
-          </Field>
-        </FeatSection>
-
-        <FeatSection title="Conditions">
+        <FeatSection title="Conditions and tokens">
           <p className="small muted">
             Conditions use the template rules, e.g. <code>musicPlaying</code>, <code>afk</code> or{' '}
-            <code>{'cpuLoad > 80'}</code>. Clip text can use any token, e.g.{' '}
-            <code>{'{title}'}</code> or <code>{'{tempC}'}</code>.
+            <code>{'cpuLoad > 80'}</code>. Clip text can use these tokens in braces, e.g.{' '}
+            <code>{'{title}'}</code>:
+          </p>
+          <p className="small muted" style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            {CLIP_TOKENS.map((t) => (
+              <code key={t}>{`{${t}}`}</code>
+            ))}
           </p>
         </FeatSection>
 

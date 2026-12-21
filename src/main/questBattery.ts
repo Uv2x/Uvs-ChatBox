@@ -28,11 +28,51 @@ const NONE: QuestBatteryResult = {
   detail: 'adb not found',
 };
 
+/** Rows of `adb devices`: "SERIAL\tdevice" | "SERIAL\tunauthorized" |
+ *  "SERIAL\toffline". The header, and the "* daemon started" lines adb
+ *  prints when it had to start its server first, are skipped. */
+export function parseAdbDevices(out: string): { serial: string; state: string }[] {
+  const rows: { serial: string; state: string }[] = [];
+  for (const raw of out.split(/\r?\n/)) {
+    const l = raw.trim();
+    if (!l || l.startsWith('*') || /^List of devices/i.test(l) || l.startsWith('adb ')) continue;
+    const m = l.match(/^(\S+)\s+(\S+)/);
+    if (m && m[1] && m[2]) rows.push({ serial: m[1], state: m[2] });
+  }
+  return rows;
+}
+
+/** Percent and charging state from `dumpsys battery`; null when there is
+ *  no level. Charging only counts when Android says so (status 2 =
+ *  Charging, 5 = Full): "USB powered: true" is always on with a Link
+ *  cable, even while the headset drains faster than the cable charges it,
+ *  so ⚡ always showed and the low-battery toast never fired. */
+export function parseDumpsysBattery(out: string): { percent: number; charging: boolean } | null {
+  const num = (key: string) => Number(out.match(new RegExp(`^\\s*${key}:\\s*(\\d+)`, 'm'))?.[1]);
+  const level = num('level');
+  if (!Number.isFinite(level)) return null;
+  const scaleRaw = num('scale');
+  const scale = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : 100;
+  const status = num('status');
+  return {
+    percent: Math.max(0, Math.min(100, Math.round((level / scale) * 100))),
+    charging: status === 2 || status === 5,
+  };
+}
+
+/** Quest headsets report Oculus (older) or Meta (newer) as manufacturer. */
+export function isQuestManufacturer(manufacturer: string): boolean {
+  return /\b(oculus|meta)\b/i.test(manufacturer);
+}
+
 export class AdbBatteryProbe {
   private adbPath: string | null | undefined; // undefined = not yet resolved
   private last: QuestBatteryResult = NONE;
   private lastAt = 0;
   private inflight: Promise<QuestBatteryResult> | null = null;
+  /** Manufacturer per adb serial, so picking the Quest out of several
+   *  devices (a phone plugged in too) costs one getprop per device, once. */
+  private makers = new Map<string, string>();
   // Battery moves slowly and adb spawns aren't free; poll modestly.
   private static MIN_INTERVAL_MS = 20_000;
   // No adb installed (most people): don't retry every 20s for nothing.
@@ -129,7 +169,35 @@ export class AdbBatteryProbe {
   async readNow(): Promise<QuestBatteryResult> {
     this.lastAt = 0;
     this.invalidatePath();
+    this.makers.clear();
     return this.read();
+  }
+
+  /** The adb serial to read: the only device adb sees, or with several the
+   *  ready one made by Oculus/Meta (plain `adb shell` fails with "more than
+   *  one device" then). Null when none of several is a ready Quest; a lone
+   *  ready phone next to an unauthorized Quest is not read by mistake. */
+  private async pickSerial(adb: string, ready: string[], seen: number): Promise<string | null> {
+    if (ready.length === 0) return null;
+    if (seen === 1) return ready[0] ?? null;
+    for (const serial of ready) {
+      let maker = this.makers.get(serial);
+      if (maker === undefined) {
+        const r = await this.run(adb, [
+          '-s',
+          serial,
+          'shell',
+          'getprop',
+          'ro.product.manufacturer',
+        ]);
+        maker = r.out.trim();
+        // Only remember real answers; a device that is still waking up is
+        // asked again next time.
+        if (r.code === 0 && maker) this.makers.set(serial, maker);
+      }
+      if (isQuestManufacturer(maker)) return serial;
+    }
+    return null;
   }
 
   private async doRead(): Promise<QuestBatteryResult> {
@@ -145,28 +213,34 @@ export class AdbBatteryProbe {
         detail: `adb not runnable (${(dev.err || 'spawn failed').slice(0, 60)})`,
       };
     }
-    // Lines after the header: "SERIAL\tdevice" | "SERIAL\tunauthorized" | "SERIAL\toffline"
-    const rows = dev.out
-      .split(/\r?\n/)
-      .slice(1)
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('*') && !l.startsWith('adb '));
+    const rows = parseAdbDevices(dev.out);
     if (rows.length === 0) {
       return { ...NONE, state: 'no-device', detail: 'No Quest seen by adb — plug in Link cable' };
     }
-    if (rows.some((r) => /\bunauthorized\b/.test(r))) {
+    const ready = rows.filter((r) => r.state === 'device').map((r) => r.serial);
+    const serial = await this.pickSerial(adb, ready, rows.length);
+    if (!serial) {
+      if (rows.some((r) => r.state === 'unauthorized')) {
+        return {
+          ...NONE,
+          state: 'unauthorized',
+          detail: 'Put on the headset and tap "Allow USB debugging"',
+        };
+      }
+      if (ready.length === 0) {
+        const first = rows[0] ? `${rows[0].serial} ${rows[0].state}` : '';
+        return { ...NONE, state: 'no-device', detail: `Quest not ready (${first.slice(0, 40)})` };
+      }
       return {
         ...NONE,
-        state: 'unauthorized',
-        detail: 'Put on the headset and tap "Allow USB debugging"',
+        state: 'no-device',
+        detail: 'No Quest among the connected adb devices',
       };
     }
-    if (!rows.some((r) => /\bdevice$/.test(r) || /\tdevice\b/.test(r))) {
-      return { ...NONE, state: 'no-device', detail: `Quest not ready (${rows[0]?.slice(0, 40)})` };
-    }
 
-    // 2. Read the battery.
-    const bat = await this.run(adb, ['shell', 'dumpsys', 'battery']);
+    // 2. Read the battery (always with -s, so a second device plugged in
+    //    later can't make the call ambiguous).
+    const bat = await this.run(adb, ['-s', serial, 'shell', 'dumpsys', 'battery']);
     if (!bat.out) {
       return {
         ...NONE,
@@ -174,17 +248,11 @@ export class AdbBatteryProbe {
         detail: `dumpsys failed (${(bat.err || 'no output').slice(0, 60)})`,
       };
     }
-    const level = Number(bat.out.match(/\blevel:\s*(\d+)/)?.[1] ?? NaN);
-    const scaleRaw = Number(bat.out.match(/\bscale:\s*(\d+)/)?.[1] ?? NaN);
-    const scale = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : 100;
-    const status = Number(bat.out.match(/\bstatus:\s*(\d+)/)?.[1] ?? NaN);
-    // Android BatteryManager: 2 = Charging, 5 = Full. AC/USB "plugged" is nonzero.
-    const plugged = Number(bat.out.match(/\b(?:AC|USB) powered:\s*true/i) ? 1 : 0);
-    if (!Number.isFinite(level)) {
+    const parsed = parseDumpsysBattery(bat.out);
+    if (!parsed) {
       return { ...NONE, state: 'error', detail: 'Could not parse battery level' };
     }
-    const percent = Math.max(0, Math.min(100, Math.round((level / scale) * 100)));
-    const charging = status === 2 || status === 5 || plugged === 1;
+    const { percent, charging } = parsed;
     return { available: true, percent, charging, state: 'ok', detail: `headset ${percent}%` };
   }
 }

@@ -210,6 +210,7 @@ const DISCORD_DEFAULT: DiscordCfg = {
 const DISCORD_STATE_LABEL: Record<string, { text: string; tone: 'ok' | 'warn' | 'muted' }> = {
   off: { text: 'Off', tone: 'muted' },
   connecting: { text: 'Connecting…', tone: 'muted' },
+  'no-id': { text: '⚠ Paste your Discord Application ID below', tone: 'muted' },
   connected: { text: '✅ Connected — presence is live on your Discord profile', tone: 'ok' },
   'no-client': { text: '⚠ Discord desktop app isn’t running', tone: 'warn' },
   'invalid-id': { text: '⚠ Invalid Application ID — check the number below', tone: 'warn' },

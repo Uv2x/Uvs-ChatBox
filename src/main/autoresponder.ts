@@ -59,8 +59,16 @@ export class AutoResponder {
   /** Re-read config and (re)start or stop accordingly. */
   reconfigure(): void {
     const cfg = this.getSettings().autoResponder;
-    if (cfg.enabled) this.start();
-    else this.stop();
+    // Called on every settings save: an already-running responder keeps its
+    // state, so the AFK line isn't sent again on each keystroke.
+    if (cfg.enabled) {
+      if (!this.timer) this.start();
+      return;
+    }
+    const wasAway = this.fired;
+    this.stop();
+    // Turned off while the AFK line is pinned: take it out of the rotation.
+    if (wasAway) this.engine.removePin('autoresponder');
   }
 
   private async tick(): Promise<void> {

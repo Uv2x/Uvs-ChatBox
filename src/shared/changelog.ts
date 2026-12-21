@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.12',
+    date: '2026-12-21',
+    changes: [
+      '🧹 A fix-up release: every feature was checked and about 50 problems were fixed.',
+      '🎵 With live lyrics on, the weather, battery and clip lines no longer flicker, and the chatbox isn’t sent twice. Lyrics follow seeks and repeats, and clear during instrumental breaks.',
+      '🥽 VR notifications and the VR overlay no longer open SteamVR by themselves; the overlay shows up once you start SteamVR.',
+      '🎙️ Whisper works from the mic button and the overlay’s Dictate button, silence is no longer sent, and voice commands aren’t typed into the chatbox too.',
+      '⌨️ Typing in a settings box no longer sends a chatbox update for every key.',
+      '🔇 “Muted” shows straight away. The session timer, AFK, timezones (you can enter your own), Ping in the second row, network speed, Quest charging and battery warnings were fixed too.',
+    ],
+  },
+  {
     version: '1.1.11',
     date: '2026-12-20',
     changes: [

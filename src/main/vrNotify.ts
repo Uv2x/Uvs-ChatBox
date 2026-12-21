@@ -1,13 +1,25 @@
 // SteamVR in-headset notifications (toasts).
 //
-// Pushes a text toast into the headset via OpenVR's IVRNotifications, using
-// the same PowerShell + inline-C# + P/Invoke bridge as vrActivity.ts /
-// vrBattery.ts. ONLY works while SteamVR is running (PCVR — Link / Air Link /
-// Virtual Desktop). A standalone Quest exposes nothing to the PC.
+// Pushes a text toast into the headset via OpenVR's IVRNotifications. ONLY
+// works while SteamVR is running (PCVR — Link / Air Link / Virtual Desktop).
+// A standalone Quest exposes nothing to the PC.
 //
 // A notification needs an overlay handle to attach to, so we do:
 //   VR_InitInternal2  ->  IVROverlay.CreateOverlay  ->
-//   IVRNotifications.CreateNotification  ->  brief Sleep so it displays.
+//   IVRNotifications.CreateNotification  ->  hold so it displays.
+//
+// That session is an Overlay-type app, and an Overlay app LAUNCHES SteamVR
+// when it isn't running (only Background apps are guaranteed not to). So
+// every toast first checks vrserver.exe is up (steamVrRunning, cached 15 s)
+// and the helper re-checks with a Background-type probe right before it
+// connects, which closes the gap when SteamVR quits inside the cache window.
+//
+// Runs through a long-lived PowerShell + inline-C# helper (psHelper.ts, the
+// same one vrActivity.ts / vrBattery.ts use): the C# compiles once instead of
+// on every toast. A request is one line — runtime dir, hold time and the text
+// as base64 UTF-8, tab-separated (base64 because PowerShell's stdin code page
+// would mangle emoji) — and the reply is one JSON line. The helper is stopped
+// after a while without toasts so it doesn't sit in memory all session.
 //
 // FnTable indices (stable across recent OpenVR versions — these three are the
 // first methods of their interfaces):
@@ -17,8 +29,9 @@
 // Text is marshalled as UTF-8 by hand (OpenVR takes const char* = UTF-8) so
 // emoji in status/notification text survive.
 
-import { spawn } from 'child_process';
+import { execFile } from 'child_process';
 import log from 'electron-log';
+import { PsJsonHelper } from './psHelper';
 import { findRuntimeDir } from './vrActivity';
 
 const CS_SOURCE = String.raw`
@@ -37,6 +50,8 @@ public static class UvVrNotify {
   static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hReservedNull, uint dwFlags);
 
   const uint LOAD_WITH_ALTERED_SEARCH_PATH = 0x00000008;
+  const int APP_OVERLAY = 2;
+  const int APP_BACKGROUND = 3; // never launches SteamVR
 
   // CreateOverlay(key, name, out handle) -> EVROverlayError (0 = OK). ASCII key.
   [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
@@ -46,6 +61,9 @@ public static class UvVrNotify {
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
   delegate uint CreateNotifFn(ulong overlay, ulong userValue, uint type, IntPtr text,
                               uint style, IntPtr image, out uint id);
+
+  static bool loaded;
+  static int seq;
 
   static IntPtr Slot(IntPtr fnt, int i) { return Marshal.ReadIntPtr(fnt, i * IntPtr.Size); }
 
@@ -58,26 +76,59 @@ public static class UvVrNotify {
     return IntPtr.Zero;
   }
 
-  static string J(string s) { return s.Replace("\\", "\\\\").Replace("\"", "'"); }
+  static string J(string s) {
+    return (s ?? "").Replace("\\", "\\\\").Replace("\"", "'").Replace("\r", " ").Replace("\n", " ");
+  }
+  static string Fail(string why) { return "{\"ok\":false,\"error\":\"" + J(why) + "\"}"; }
 
-  public static string Notify(string runtimeDir, string text, int holdMs) {
+  // One request per stdin line -> one JSON line. "QUIT" or EOF (the app
+  // exited) ends the loop.
+  public static void Run() {
+    string line;
+    while ((line = Console.In.ReadLine()) != null) {
+      if (line == "QUIT") break;
+      string json;
+      try { json = Handle(line.Trim()); } catch (Exception ex) { json = Fail("notify: " + ex.Message); }
+      Console.Out.WriteLine(json);
+      Console.Out.Flush();
+    }
+  }
+
+  // Request: runtimeDir <tab> holdMs <tab> base64(UTF-8 text).
+  static string Handle(string line) {
+    string[] p = line.Split('\t');
+    if (p.Length < 3) return Fail("bad request");
+    int hold;
+    if (!int.TryParse(p[1], out hold)) hold = 6000;
+    string text = Encoding.UTF8.GetString(Convert.FromBase64String(p[2]));
+    return Notify(p[0], text, hold);
+  }
+
+  static string Notify(string runtimeDir, string text, int holdMs) {
     if (holdMs < 500) holdMs = 500;
     if (holdMs > 20000) holdMs = 20000;
-    if (string.IsNullOrEmpty(runtimeDir))
-      return "{\"ok\":false,\"error\":\"runtime dir missing\"}";
-    string dll = Path.Combine(runtimeDir, "openvr_api.dll");
-    if (!File.Exists(dll)) return "{\"ok\":false,\"error\":\"openvr_api.dll missing\"}";
-    if (LoadLibraryEx(dll, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH) == IntPtr.Zero)
-      return "{\"ok\":false,\"error\":\"LoadLibraryEx err=" + Marshal.GetLastWin32Error() + "\"}";
+    if (string.IsNullOrEmpty(runtimeDir)) return Fail("runtime dir missing");
+    if (!loaded) {
+      string dll = Path.Combine(runtimeDir, "openvr_api.dll");
+      if (!File.Exists(dll)) return Fail("openvr_api.dll missing");
+      if (LoadLibraryEx(dll, IntPtr.Zero, LOAD_WITH_ALTERED_SEARCH_PATH) == IntPtr.Zero)
+        return Fail("LoadLibraryEx err=" + Marshal.GetLastWin32Error());
+      loaded = true;
+    }
 
-    // Overlay creation wants an Overlay-type session (2); fall back to
-    // Background (3) — the type our read-only probes use — if that fails.
+    // Is SteamVR up? A Background session fails instead of launching it; the
+    // Overlay session below would start SteamVR if it had just been closed.
     int err;
-    int usedType = 2;
-    VR_InitInternal2(out err, 2, null);
-    if (err != 0) { usedType = 3; VR_InitInternal2(out err, 3, null); }
-    if (err != 0)
-      return "{\"ok\":false,\"error\":\"init err=" + err + " (SteamVR not running?)\"}";
+    VR_InitInternal2(out err, APP_BACKGROUND, null);
+    if (err != 0) return "{\"ok\":false,\"error\":\"SteamVR not running\",\"debug\":\"probe err=" + err + "\"}";
+    VR_ShutdownInternal();
+
+    // Overlay creation wants an Overlay-type session; fall back to Background
+    // if that fails.
+    int usedType = APP_OVERLAY;
+    VR_InitInternal2(out err, APP_OVERLAY, null);
+    if (err != 0) { usedType = APP_BACKGROUND; VR_InitInternal2(out err, APP_BACKGROUND, null); }
+    if (err != 0) return Fail("init err=" + err + " (SteamVR not running?)");
 
     IntPtr textPtr = IntPtr.Zero;
     try {
@@ -86,21 +137,21 @@ public static class UvVrNotify {
         "FnTable:IVROverlay_027","FnTable:IVROverlay_026","FnTable:IVROverlay_025",
         "FnTable:IVROverlay_024","FnTable:IVROverlay_022"
       }, out eO);
-      if (ov == IntPtr.Zero) return "{\"ok\":false,\"error\":\"no IVROverlay fntable\"}";
+      if (ov == IntPtr.Zero) return Fail("no IVROverlay fntable");
       IntPtr nt = GetTable(new[] { "FnTable:IVRNotifications_002" }, out eN);
-      if (nt == IntPtr.Zero) return "{\"ok\":false,\"error\":\"no IVRNotifications fntable\"}";
+      if (nt == IntPtr.Zero) return Fail("no IVRNotifications fntable");
 
       var createOverlay = (CreateOverlayFn)Marshal.GetDelegateForFunctionPointer(
         Slot(ov, 1), typeof(CreateOverlayFn));
       var createNotif = (CreateNotifFn)Marshal.GetDelegateForFunctionPointer(
         Slot(nt, 0), typeof(CreateNotifFn));
 
-      // Unique key per process so repeated toasts don't collide.
-      string key = "uvs.chatbox.notify." + System.Diagnostics.Process.GetCurrentProcess().Id;
+      // Unique key per toast: the helper process lives on between toasts, so
+      // the process id alone would repeat.
+      string key = "uvs.chatbox.notify." + System.Diagnostics.Process.GetCurrentProcess().Id + "." + (++seq);
       ulong handle = 0;
       uint eCreate = createOverlay(key, "Uv's Chat Box", out handle);
-      if (eCreate != 0 || handle == 0)
-        return "{\"ok\":false,\"error\":\"CreateOverlay err=" + eCreate + "\"}";
+      if (eCreate != 0 || handle == 0) return Fail("CreateOverlay err=" + eCreate);
 
       byte[] utf8 = Encoding.UTF8.GetBytes(text + "\0");
       textPtr = Marshal.AllocHGlobal(utf8.Length);
@@ -113,7 +164,7 @@ public static class UvVrNotify {
       // alive for the full display time — the moment we VR_ShutdownInternal the
       // overlay is destroyed and the notification vanishes with it. This hold
       // IS the visible duration.
-      Thread.Sleep(holdMs);
+      if (eNotify == 0) Thread.Sleep(holdMs);
 
       bool ok = eNotify == 0;
       string dbg = "appType=" + usedType + " ovErr=" + eCreate + " notifErr=" + eNotify + " id=" + id;
@@ -121,7 +172,7 @@ public static class UvVrNotify {
              (ok ? "" : ",\"error\":\"CreateNotification err=" + eNotify + "\"") +
              ",\"debug\":\"" + J(dbg) + "\"}";
     } catch (Exception ex) {
-      return "{\"ok\":false,\"error\":\"" + J(ex.Message) + "\"}";
+      return Fail(ex.Message);
     } finally {
       if (textPtr != IntPtr.Zero) Marshal.FreeHGlobal(textPtr);
       try { VR_ShutdownInternal(); } catch {}
@@ -130,25 +181,94 @@ public static class UvVrNotify {
 }
 `;
 
-interface RawNotify {
+const PS_HARNESS = `
+$ErrorActionPreference = 'Stop'
+try {
+  Add-Type -TypeDefinition @'
+${CS_SOURCE}
+'@ -Language CSharp -ReferencedAssemblies System.dll | Out-Null
+  [UvVrNotify]::Run()
+} catch {
+  [Console]::Out.WriteLine('{"ok":false,"error":"ps: ' + ($_.Exception.Message -replace '["\\r\\n]',' ') + '"}')
+}
+`;
+
+export interface RawNotify {
   ok: boolean;
   error?: string;
   debug?: string;
 }
+
+/** The error a toast returns when SteamVR is closed (nothing was launched). */
+export const STEAMVR_NOT_RUNNING = 'SteamVR not running';
+
+// ---- Is SteamVR running? -------------------------------------------------
+
+const RUNNING_TTL_MS = 15_000;
+let steamVrSeen: { at: number; running: boolean } | null = null;
+let steamVrCheck: Promise<boolean> | null = null;
+
+/** Does `tasklist` output list vrserver.exe? (Its "no tasks" message doesn't.) */
+export function vrserverListed(tasklistOut: string): boolean {
+  return /vrserver\.exe/i.test(tasklistOut);
+}
+
+/** Is SteamVR up (vrserver.exe)? Anything that connects as an Overlay app —
+ *  a toast, the dashboard overlay — would LAUNCH SteamVR while it's closed,
+ *  so they check this first. Cached for 15 s; a failed check counts as "not
+ *  running", which errs on the side of not starting SteamVR. */
+export function steamVrRunning(): Promise<boolean> {
+  if (process.platform !== 'win32') return Promise.resolve(false);
+  if (steamVrSeen && Date.now() - steamVrSeen.at < RUNNING_TTL_MS) {
+    return Promise.resolve(steamVrSeen.running);
+  }
+  // Callers arriving while a check runs share it instead of each spawning one.
+  if (steamVrCheck) return steamVrCheck;
+  steamVrCheck = new Promise<boolean>((resolve) => {
+    execFile(
+      'tasklist',
+      ['/FI', 'IMAGENAME eq vrserver.exe', '/FO', 'CSV', '/NH'],
+      { windowsHide: true, timeout: 5000 },
+      (_err, stdout) => {
+        const running = vrserverListed(String(stdout || ''));
+        steamVrSeen = { at: Date.now(), running };
+        steamVrCheck = null;
+        resolve(running);
+      },
+    );
+  });
+  return steamVrCheck;
+}
+
+/** One helper request line: runtime dir, hold, text as base64 UTF-8. */
+export function notifyRequest(runtimeDir: string, holdMs: number, text: string): string {
+  return [runtimeDir, String(holdMs), Buffer.from(text, 'utf8').toString('base64')].join('\t');
+}
+
+// ---- Notifier --------------------------------------------------------------
 
 export class VRNotifier {
   private inflight: Promise<RawNotify> | null = null;
   private lastAt = 0;
   /** Tail of the queued toasts (see `queue`). */
   private chain: Promise<unknown> = Promise.resolve();
+  private helper = new PsJsonHelper('vrNotify', PS_HARNESS);
+  private idleTimer: NodeJS.Timeout | null = null;
+  private lastLogged = '';
   // SteamVR's notification queue is small; keep toasts modestly spaced.
   private static MIN_INTERVAL_MS = 4_000;
+  // On top of the hold: the first toast also compiles the helper (a few s).
+  private static START_MS = 20_000;
+  // Toasts are occasional: stop the idle helper rather than keep it all session.
+  private static IDLE_MS = 10 * 60_000;
 
-  /** Push a toast into the headset. Silently no-ops on non-Windows, when
-   *  SteamVR isn't running, or if fired faster than MIN_INTERVAL_MS.
+  /** Push a toast into the headset. No-ops on non-Windows, when SteamVR
+   *  isn't running (error STEAMVR_NOT_RUNNING — it is never launched), or
+   *  if fired faster than MIN_INTERVAL_MS (error 'throttled').
    *  `holdMs` is how long the toast stays visible (we hold the OpenVR session
    *  open that long — see the harness). With `queue`, the toast waits for
-   *  any toast on screen instead of being dropped (friend alerts, recaps). */
+   *  any toast on screen instead of being dropped or throttled — use it for
+   *  anything that must not be lost (friend alerts, recaps, low battery). */
   async notify(
     text: string,
     opts: { force?: boolean; holdMs?: number; queue?: boolean } = {},
@@ -169,66 +289,56 @@ export class VRNotifier {
     return this.send(text, opts.holdMs);
   }
 
-  private async send(text: string, holdMsIn: number | undefined): Promise<RawNotify> {
-    const holdMs = Math.max(1500, Math.min(20000, Math.round(holdMsIn ?? 6000)));
+  /** Stop the helper process (app quit). */
+  dispose(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    this.helper.dispose();
+  }
 
+  /** Show one toast. `inflight` is set before anything is awaited so a
+   *  second caller can't slip in while the SteamVR check runs. */
+  private send(text: string, holdMsIn: number | undefined): Promise<RawNotify> {
+    const holdMs = Math.max(1500, Math.min(20000, Math.round(holdMsIn ?? 6000)));
+    const run: Promise<RawNotify> = this.show(text, holdMs)
+      .catch((e: unknown): RawNotify => ({ ok: false, error: (e as Error)?.message ?? String(e) }))
+      .then((res) => {
+        // A skipped toast (SteamVR closed) didn't use SteamVR's queue.
+        if (res.error !== STEAMVR_NOT_RUNNING) this.lastAt = Date.now();
+        if (this.inflight === run) this.inflight = null;
+        const summary = `ok=${res.ok} ${res.error ?? ''}`;
+        if (res.ok || summary !== this.lastLogged) {
+          log.info(`[vrNotify] ${summary} ${res.ok ? (res.debug ?? '') : ''}`.trim());
+        }
+        this.lastLogged = summary;
+        return res;
+      });
+    this.inflight = run;
+    return run;
+  }
+
+  private async show(text: string, holdMs: number): Promise<RawNotify> {
+    if (!(await steamVrRunning())) return { ok: false, error: STEAMVR_NOT_RUNNING };
     const dir = await findRuntimeDir();
     if (!dir) return { ok: false, error: 'SteamVR (openvr_api.dll) not found' };
 
-    const harness = `
-$ErrorActionPreference = 'Stop'
-try {
-  Add-Type -TypeDefinition @'
-${CS_SOURCE}
-'@ -Language CSharp -ReferencedAssemblies System.dll | Out-Null
-  [UvVrNotify]::Notify($env:UVS_OVR_RUNTIME, $env:UVS_NOTIFY_TEXT, [int]$env:UVS_NOTIFY_HOLD)
-} catch {
-  '{"ok":false,"error":"ps: ' + ($_.Exception.Message -replace '"',"'") + '"}'
-}
-`;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    const line = await this.helper.request(
+      notifyRequest(dir, holdMs, text),
+      holdMs + VRNotifier.START_MS,
+    );
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (!this.inflight) this.helper.dispose();
+    }, VRNotifier.IDLE_MS);
+    this.idleTimer.unref();
 
-    this.inflight = new Promise<RawNotify>((resolve) => {
-      const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', harness], {
-        windowsHide: true,
-        env: {
-          ...process.env,
-          UVS_OVR_RUNTIME: dir,
-          UVS_NOTIFY_TEXT: text,
-          UVS_NOTIFY_HOLD: String(holdMs),
-        },
-      });
-      let out = '';
-      // Give the harness the full hold duration plus headroom for init/compile.
-      const timer = setTimeout(() => {
-        ps.kill();
-        resolve({ ok: false, error: 'notify timeout' });
-      }, holdMs + 8000);
-      ps.stdout.on('data', (d) => (out += d.toString()));
-      ps.on('error', (e) => {
-        clearTimeout(timer);
-        resolve({ ok: false, error: e.message });
-      });
-      ps.on('close', () => {
-        clearTimeout(timer);
-        const line =
-          out
-            .split(/\r?\n/)
-            .map((l) => l.trim())
-            .reverse()
-            .find((l) => l.startsWith('{')) ?? '';
-        try {
-          resolve(JSON.parse(line) as RawNotify);
-        } catch {
-          resolve({ ok: false, error: line ? `bad json: ${line.slice(0, 120)}` : 'no output' });
-        }
-      });
-    }).then((res) => {
-      this.lastAt = Date.now();
-      this.inflight = null;
-      log.info(`[vrNotify] ok=${res.ok} ${res.error ?? res.debug ?? ''}`);
-      return res;
-    });
-
-    return this.inflight;
+    if (!line) return { ok: false, error: `helper: ${this.helper.lastFailure}` };
+    try {
+      return JSON.parse(line) as RawNotify;
+    } catch {
+      return { ok: false, error: `bad json: ${line.slice(0, 120)}` };
+    }
   }
 }

@@ -166,6 +166,41 @@ const COMMON_TIMEZONES: ReadonlyArray<{ group: string; zones: { zone: string; la
 
 /** True when the OSC target IP is a remote host (a standalone Quest on the
  *  LAN) rather than this PC. Mirrors isRemoteHost() in main. */
+/** Auto-translate (when on) before sending. Returns the text to send and
+ *  whether translation failed (then the original is sent). */
+async function translateForSend(
+  text: string,
+  settings: AppSettings | null | undefined,
+): Promise<{ text: string; failed: boolean }> {
+  const tr = settings?.translate;
+  if (!tr?.enabled) return { text, failed: false };
+  try {
+    const r = await window.chatbox.translateText(text, tr.targetLang);
+    if (!r.ok || !r.data) return { text, failed: true };
+    const translated = r.data.trim();
+    // Skip the bilingual append when the translation is the same as (or
+    // just casing-different from) the original — otherwise a single letter
+    // in English-target mode produces "H\nH", read as "H H" in the chatbox.
+    const same = translated.toLowerCase() === text.toLowerCase();
+    return {
+      text: tr.mode === 'bilingual' && !same ? `${text}\n${translated}` : translated,
+      failed: false,
+    };
+  } catch {
+    return { text, failed: true };
+  }
+}
+
+/** Is this a time zone name the clock can use (e.g. "Asia/Tashkent")? */
+function validZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isRemoteHostRenderer(ip: string): boolean {
   const h = (ip || '').trim().toLowerCase();
   return !(h === '' || h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '0.0.0.0');
@@ -276,6 +311,11 @@ export function App() {
    *  see what just went out even after the textarea is cleared. */
   const [lastSent, setLastSent] = useState<string>('');
   const lastSentTimer = useRef<number | null>(null);
+  const sendingRef = useRef(false);
+  // Latest settings for long-lived handlers (the speech listener only
+  // re-subscribes when auto-send flips, so its `settings` would go stale).
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   useEffect(() => {
     let cancelled = false;
@@ -415,8 +455,15 @@ export function App() {
             setLastDictated(text);
 
             if (settings?.featureToggles?.autoSendDictation) {
-              void window.chatbox.sendMessage(text);
-              flash(`🎙️ sent "${text}"`);
+              // Same auto-translate as typed messages.
+              void translateForSend(text, settingsRef.current).then(async (out) => {
+                await window.chatbox.sendMessage(out.text);
+                flash(
+                  out.failed
+                    ? `🎙️ sent "${text}" (translation failed)`
+                    : `🎙️ sent "${out.text.replace(/\n/g, ' / ')}"`,
+                );
+              });
             } else {
               setManualText((prev) => (prev ? `${prev} ${text}` : text));
               flash(`🎙️ heard: "${text}" — added to message`);
@@ -547,32 +594,17 @@ export function App() {
 
   const sendManual = async () => {
     const text = manualText.trim();
-    if (!text) return;
-    // Auto-translate: pre-translate the text before sending if enabled.
-    let finalText = text;
-    if (settings?.translate?.enabled) {
-      try {
-        const r = await window.chatbox.translateText(text, settings.translate.targetLang);
-        if (r.ok && r.data) {
-          const translated = r.data.trim();
-          // Skip the bilingual append when the translation is the same as
-          // (or just casing-different from) the original — otherwise a
-          // single letter / English word in English-target mode produces
-          // "H\nH" which reads as "H H" in the chatbox.
-          const sameAsOriginal =
-            translated.toLowerCase() === text.toLowerCase() || translated === text;
-          if (settings.translate.mode === 'bilingual' && !sameAsOriginal) {
-            finalText = `${text}\n${translated}`;
-          } else {
-            finalText = translated;
-          }
-        }
-      } catch {
-        /* fall through with original */
-      }
+    // A second Enter / click while the first send is still translating
+    // used to send the message twice.
+    if (!text || sendingRef.current) return;
+    sendingRef.current = true;
+    try {
+      const out = await translateForSend(text, settings);
+      await window.chatbox.sendMessage(out.text);
+      flash(out.failed ? 'Translation failed — sent the original' : 'Message sent');
+    } finally {
+      sendingRef.current = false;
     }
-    await window.chatbox.sendMessage(finalText);
-    flash('Message sent');
     // Move the sent text into the "Just sent" panel so the user can see
     // what just went out, even after the textarea is cleared for the next
     // message. Auto-clears after 7s.
@@ -659,7 +691,7 @@ export function App() {
             ? 'Starting microphone…'
             : sttState === 'error'
               ? `STT error: ${sttError}`
-              : 'Start dictation (Windows speech recognition)'
+              : 'Start dictation'
       }
     >
       {sttState === 'listening' ? (
@@ -1505,9 +1537,9 @@ export function App() {
                                       if (!cur) return;
                                       const newZone = e.target.value;
                                       if (newZone === '__custom') {
-                                        // Leave the existing zone string in place; the
-                                        // user will edit the freeform input below.
-                                        tz[i] = { ...cur, zone: cur.zone || 'UTC' };
+                                        // Clear the zone so the freeform input below
+                                        // shows (a known zone kept the picker stuck).
+                                        tz[i] = { ...cur, zone: '' };
                                       } else {
                                         // Auto-fill the label from the picked option if
                                         // the user hasn't already customized it.
@@ -1541,14 +1573,25 @@ export function App() {
                                       placeholder="Asia/Tashkent"
                                       value={z.zone}
                                       style={{ width: 160 }}
+                                      title={
+                                        z.zone && !validZone(z.zone)
+                                          ? 'Unknown zone name — this zone is skipped until it’s fixed'
+                                          : 'A time zone name, like Asia/Tashkent'
+                                      }
+                                      aria-invalid={!!z.zone && !validZone(z.zone)}
                                       onChange={(e) => {
                                         const tz = [...settings.timezones];
                                         const cur = tz[i];
                                         if (!cur) return;
-                                        tz[i] = { ...cur, zone: e.target.value };
+                                        tz[i] = { ...cur, zone: e.target.value.trim() };
                                         persist({ ...settings, timezones: tz });
                                       }}
                                     />
+                                  )}
+                                  {!isKnown && z.zone && !validZone(z.zone) && (
+                                    <span className="tiny" style={{ color: 'var(--danger, #e66)' }}>
+                                      Unknown zone
+                                    </span>
                                   )}
                                   <button
                                     className="btn ghost tiny"

@@ -1,4 +1,5 @@
 import type { MediaInfo } from '../shared/types';
+import log from 'electron-log';
 import { PsJsonHelper } from './psHelper';
 
 /**
@@ -63,8 +64,11 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         title    = $props.Title
         artist   = $props.Artist
         album    = $props.AlbumTitle
-        position = [math]::Round($timeline.Position.TotalSeconds)
+        position = [math]::Round($timeline.Position.TotalSeconds, 1)
         duration = [math]::Round($timeline.EndTime.TotalSeconds)
+        # When the app last reported Position (Unix ms). Apps such as
+        # Spotify only update it every few seconds or on seek/pause.
+        positionAt = $timeline.LastUpdatedTime.ToUnixTimeMilliseconds()
       } | ConvertTo-Json -Compress
     }
   } catch {
@@ -76,26 +80,75 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 }
 `;
 
+/** After the WinRT setup fails, wait this long before starting PowerShell
+ *  again, doubling per failure up to the cap. */
+const SETUP_RETRY_MS = 60_000;
+const SETUP_RETRY_MAX_MS = 10 * 60_000;
+
+/** MediaInfo plus `positionAt`: the Unix ms at which `position` was true.
+ *  (Assignable to MediaInfo either way; shared/types.ts may declare it.) */
+type MediaRead = MediaInfo & { positionAt?: number };
+
+/** Where the song is NOW. GSMTC reports Position as of LastUpdatedTime,
+ *  which many apps only refresh every few seconds, so a playing track's
+ *  position is advanced by the time since then (capped at the duration).
+ *  A timestamp that is missing, in the future or so old the song would be
+ *  over is ignored and the reported position used as-is. */
+export function positionNow(
+  raw: { playing?: boolean; position?: number; duration?: number; positionAt?: number },
+  now: number,
+): { position?: number; positionAt?: number } {
+  const pos =
+    typeof raw.position === 'number' && Number.isFinite(raw.position) ? raw.position : undefined;
+  if (pos === undefined) return {};
+  const at = raw.positionAt;
+  const dur = typeof raw.duration === 'number' && raw.duration > 0 ? raw.duration : 0;
+  if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return { position: pos };
+  if (!raw.playing) return { position: pos, positionAt: at };
+  const age = (now - at) / 1000;
+  if (age < -2 || !dur || pos + age > dur + 5) return { position: pos };
+  return { position: Math.min(dur, pos + Math.max(0, age)), positionAt: now };
+}
+
 export class MediaCollector {
   private available = process.platform === 'win32';
   private helper = new PsJsonHelper('media', PS_SCRIPT);
+  /** WinRT setup failures in a row, and when to try again. */
+  private setupFails = 0;
+  private setupRetryAt = 0;
 
   async collect(): Promise<MediaInfo | null> {
     if (!this.available) return null;
+    // WinRT media setup failed: don't restart PowerShell on every tick (and
+    // every panel poll) — try again after the backoff.
+    if (Date.now() < this.setupRetryAt) return null;
     // The first read also loads the WinRT projection (a second or two).
     const line = await this.helper.request('read', 8000);
     if (!line) return null;
     try {
       const raw = JSON.parse(line);
+      if (raw && raw.error === 'setup') {
+        this.setupFails++;
+        const wait = Math.min(SETUP_RETRY_MS * 2 ** (this.setupFails - 1), SETUP_RETRY_MAX_MS);
+        this.setupRetryAt = Date.now() + wait;
+        log.warn(
+          `[media] Windows media session unavailable (WinRT setup failed) — retrying in ${Math.round(wait / 1000)}s`,
+        );
+        return null;
+      }
+      if (this.setupFails > 0) log.info('[media] Windows media session is working again');
+      this.setupFails = 0;
+      this.setupRetryAt = 0;
       if (!raw || !raw.title) return null;
-      return {
+      const info: MediaRead = {
         playing: !!raw.playing,
         title: String(raw.title || ''),
         artist: String(raw.artist || ''),
         album: String(raw.album || ''),
-        position: typeof raw.position === 'number' ? raw.position : undefined,
         duration: typeof raw.duration === 'number' ? raw.duration : undefined,
+        ...positionNow(raw, Date.now()),
       };
+      return info;
     } catch {
       return null;
     }

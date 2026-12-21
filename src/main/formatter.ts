@@ -113,7 +113,8 @@ function sessionString(startAt: number): string {
 function clockString(zone: string | null, clock24h: boolean): string {
   const d = new Date();
   const opts: Intl.DateTimeFormatOptions = {
-    hour: '2-digit',
+    // 24h: "09:05"; 12h: "9:05 PM" (no leading zero).
+    hour: clock24h ? '2-digit' : 'numeric',
     minute: '2-digit',
     hour12: !clock24h,
   };
@@ -121,7 +122,9 @@ function clockString(zone: string | null, clock24h: boolean): string {
   try {
     return d.toLocaleTimeString([], opts);
   } catch {
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: !clock24h });
+    // An unknown zone name: say nothing rather than show this PC's time
+    // under a friend's label.
+    return zone ? '' : d.toLocaleTimeString([], { ...opts, timeZone: undefined });
   }
 }
 
@@ -282,9 +285,11 @@ export function formatChatbox(input: FormatInput): string {
       case 'network': {
         if (stats)
           lines.push(
+            // No reading yet (first tick, connection down): "--", not a
+            // made-up 0.
             fill(tpl, {
-              netDown: stats.netDownMbps != null ? String(stats.netDownMbps) : '0',
-              netUp: stats.netUpMbps != null ? String(stats.netUpMbps) : '0',
+              netDown: stats.netDownMbps != null ? String(stats.netDownMbps) : '--',
+              netUp: stats.netUpMbps != null ? String(stats.netUpMbps) : '--',
             }),
           );
         break;
@@ -294,10 +299,12 @@ export function formatChatbox(input: FormatInput): string {
         const a = audio;
         if (a) {
           const recentlyChanged = Date.now() - a.changedAt < 5000;
-          if (a.deafened) {
-            lines.push(fill(tpl, { status: settings.audioStatus.deafLabel }));
-          } else if (a.muted) {
+          // Muted first: "deafened" comes from VRChat's Earmuffs, which many
+          // players leave on, and it used to hide "Muted" for good.
+          if (a.muted) {
             lines.push(fill(tpl, { status: settings.audioStatus.mutedLabel }));
+          } else if (a.deafened) {
+            lines.push(fill(tpl, { status: settings.audioStatus.deafLabel }));
           } else if (settings.audioStatus.notify && recentlyChanged) {
             lines.push(fill(tpl, { status: settings.audioStatus.unmutedLabel }));
           }
@@ -320,11 +327,14 @@ export function formatChatbox(input: FormatInput): string {
         const zones = settings.timezones;
         if (zones.length > 0) {
           const z = zones[tzIndex % zones.length];
-          if (z) {
+          // No zone (custom row not filled in yet) or an unknown one: skip
+          // the line rather than show this PC's time under the label.
+          const zoneTime = z?.zone ? clockString(z.zone, settings.clock24h) : '';
+          if (z && zoneTime) {
             lines.push(
               fill(tpl, {
                 label: z.label,
-                time: clockString(z.zone, settings.clock24h),
+                time: zoneTime,
                 // ☀️ when it's daytime (06–18) in that zone, 🌙 otherwise —
                 // "is this friend probably awake" at a glance.
                 icon: dayNightIcon(z.zone),
@@ -442,8 +452,24 @@ export function pickClip(input: FormatInput): { id: string; text: string } | nul
     if (stats.gpuLoad != null) values.gpuLoad = String(stats.gpuLoad);
     if (stats.ramUsed != null) values.ramUsed = String(stats.ramUsed);
     if (stats.ramTotal != null) values.ramTotal = String(stats.ramTotal);
+    if (stats.cpuTemp != null) values.cpuTemp = String(stats.cpuTemp);
+    if (stats.gpuTemp != null) values.gpuTemp = String(stats.gpuTemp);
+    if (stats.vramUsed != null) values.vramUsed = String(stats.vramUsed);
+    if (stats.vramTotal != null) values.vramTotal = String(stats.vramTotal);
+    if (stats.netDownMbps != null) values.netDown = String(stats.netDownMbps);
+    if (stats.netUpMbps != null) values.netUp = String(stats.netUpMbps);
+  }
+  if (input.ping) {
+    values.ping = input.ping.ms != null ? String(input.ping.ms) : '--';
+    values.region = input.ping.label;
+  }
+  if (input.vrchat?.inWorld) {
+    values.world = input.vrchat.world || '';
+    values.playerCount = String(input.vrchat.playerCount);
+    values.instanceType = input.vrchat.instanceType || '';
   }
   values.afk = afk?.afk ? '1' : '';
+  values.idle = afk?.afk ? String(Math.floor(afk.idleSec / 60)) : '';
   values.muted = audio?.muted ? '1' : '';
   values.deafened = audio?.deafened ? '1' : '';
   if (weather?.available) {
@@ -465,15 +491,31 @@ export function pickClip(input: FormatInput): { id: string; text: string } | nul
   }
   values.time = clockString(null, input.settings.clock24h);
 
-  // Filter eligible clips and pick the highest-priority one.
+  // Eligible clips, highest priority first. A clip whose text comes out
+  // empty (a new blank clip, or "{title}" with no music) is passed over
+  // instead of blanking the chatbox.
   const eligible = cfg.clips
     .filter((c) => c.enabled)
-    .filter((c) => !c.condition || !c.condition.trim() || evalCondition(c.condition, values));
-  if (eligible.length === 0) return null;
-  eligible.sort((a, b) => b.priority - a.priority);
-  const winner = eligible[0];
-  if (!winner) return null;
-  return { id: winner.id, text: fill(winner.text, values) };
+    .filter((c) => !c.condition || !c.condition.trim() || evalCondition(c.condition, values))
+    .sort((a, b) => b.priority - a.priority);
+  for (const clip of eligible) {
+    const text = fill(clip.text, values);
+    if (text) return { id: clip.id, text };
+  }
+  return null;
+}
+
+/** Tokens the enabled clips use (text and conditions), so the live loop can
+ *  collect their data even when the matching chatbox line is off. */
+export function clipTokens(settings: AppSettings): Set<string> {
+  const out = new Set<string>();
+  const cfg = settings.chatboxClips;
+  if (!cfg?.enabled) return out;
+  for (const c of cfg.clips ?? []) {
+    if (!c.enabled) continue;
+    for (const m of `${c.text} ${c.condition ?? ''}`.matchAll(/\w+/g)) out.add(m[0]);
+  }
+  return out;
 }
 
 /** Render a SINGLE module's line — used by the secondary-row cycler. The
@@ -487,5 +529,6 @@ export function formatSingleModule(input: FormatInput, moduleId: string): string
       .filter((m) => m.id === moduleId)
       .map((m) => ({ ...m, enabled: true, order: 0 })),
   };
-  return formatChatbox({ ...input, settings: single });
+  // Just that one line: the pins are already on the main row.
+  return formatChatbox({ ...input, settings: single, pinnedTexts: [], pinnedText: '' });
 }

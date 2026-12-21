@@ -94,7 +94,10 @@ export class AfkDetector {
       }
     }
 
-    const afk = vrchatAfk || awaySec >= thresholdSec;
+    // A cleared settings box saves 0, which would mean "AFK" right away:
+    // never less than 10 s, and an empty value is the 3-minute default.
+    const minAway = Math.max(10, Number(thresholdSec) || 180);
+    const afk = vrchatAfk || awaySec >= minAway;
     // idleSec drives the "AFK 12m" duration and the panel's progress bar.
     const vrchatAwaySec = vrchatAfk ? Math.floor((now - this.vrchatAfkSince) / 1000) : 0;
     return {

@@ -45,6 +45,10 @@ export class VrchatProcessWatcher extends EventEmitter {
       clearInterval(this.timer);
       this.timer = null;
     }
+    // Forget the session: if VRChat restarts while we aren't watching, the
+    // next start() must pick up the new one, not count from the old launch.
+    this.running = false;
+    this.since = null;
   }
 
   private poll(): Promise<void> {

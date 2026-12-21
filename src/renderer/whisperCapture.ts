@@ -1,4 +1,4 @@
-// Browser-side audio capture for the Whisper STT engine.
+// Browser-side audio capture for the Whisper STT engine — one per window.
 //
 // We use the WebAudio AudioContext with sampleRate: 16000 so the browser does
 // the resampling for us (most sound cards run at 44.1k or 48k). A
@@ -7,85 +7,168 @@
 // still works in Electron's Chromium and is far simpler than wiring an
 // AudioWorklet for a single, well-defined task.
 //
-// Lifecycle:
-//   start() — getUserMedia, create context, hook up the processor.
-//   stop()  — close everything; safe to call multiple times.
+// Main drives it: whatever starts dictation (Whisper panel, the mic button
+// next to Send, the VR overlay's Dictate button) ends in main emitting
+// STT_EVENT { event: 'ready', engine: 'whisper' }, and we start the mic on
+// that. 'stopped' / 'fatal' stop it. start()/stop() are idempotent; a second
+// start() while getUserMedia is still pending reuses the first.
 
-export class WhisperCapture {
-  private ctx: AudioContext | null = null;
-  private source: MediaStreamAudioSourceNode | null = null;
-  private proc: ScriptProcessorNode | null = null;
-  private stream: MediaStream | null = null;
-  private running = false;
+type Listener = () => void;
 
-  isRunning(): boolean {
-    return this.running;
-  }
+let ctx: AudioContext | null = null;
+let source: MediaStreamAudioSourceNode | null = null;
+let proc: ScriptProcessorNode | null = null;
+let stream: MediaStream | null = null;
+let running = false;
+/** Pending getUserMedia + setup, so overlapping start() calls share it. */
+let starting: Promise<void> | null = null;
+/** Bumped by stop(); a start() that resolves after a stop() tears itself down. */
+let generation = 0;
+let lastError = '';
+const listeners = new Set<Listener>();
 
-  async start(): Promise<void> {
-    if (this.running) return;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        // Whisper needs 16 kHz mono. We REQUEST 16k but the browser may
-        // override; the AudioContext does the final resample for us.
-        sampleRate: 16000,
-        channelCount: 1,
-      },
-    });
-    const ctx = new AudioContext({ sampleRate: 16000 });
-    const source = ctx.createMediaStreamSource(stream);
-    const proc = ctx.createScriptProcessor(4096, 1, 1);
-
-    proc.onaudioprocess = (e) => {
-      const ch = e.inputBuffer.getChannelData(0);
-      // Float32 [-1..1] -> Int16 [-32768..32767].
-      const int16 = new Int16Array(ch.length);
-      for (let i = 0; i < ch.length; i++) {
-        const s = Math.max(-1, Math.min(1, ch[i] ?? 0));
-        int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      }
-      // Send as a transferable so we don't copy in the IPC step.
-      window.chatbox.whisperPushPcm(int16.buffer);
-    };
-
-    source.connect(proc);
-    proc.connect(ctx.destination);
-
-    this.ctx = ctx;
-    this.source = source;
-    this.proc = proc;
-    this.stream = stream;
-    this.running = true;
-  }
-
-  stop(): void {
-    if (!this.running) return;
+function notify(): void {
+  for (const l of listeners) {
     try {
-      this.proc?.disconnect();
+      l();
     } catch {
       /* ignore */
     }
-    try {
-      this.source?.disconnect();
-    } catch {
-      /* ignore */
-    }
-    try {
-      void this.ctx?.close();
-    } catch {
-      /* ignore */
-    }
-    try {
-      this.stream?.getTracks().forEach((t) => t.stop());
-    } catch {
-      /* ignore */
-    }
-    this.proc = null;
-    this.source = null;
-    this.ctx = null;
-    this.stream = null;
-    this.running = false;
   }
 }
+
+function teardown(): void {
+  try {
+    proc?.disconnect();
+  } catch {
+    /* ignore */
+  }
+  try {
+    source?.disconnect();
+  } catch {
+    /* ignore */
+  }
+  try {
+    void ctx?.close();
+  } catch {
+    /* ignore */
+  }
+  try {
+    stream?.getTracks().forEach((t) => t.stop());
+  } catch {
+    /* ignore */
+  }
+  proc = null;
+  source = null;
+  ctx = null;
+  stream = null;
+}
+
+async function open(gen: number): Promise<void> {
+  const s = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      // Whisper needs 16 kHz mono. We REQUEST 16k but the browser may
+      // override; the AudioContext does the final resample for us.
+      sampleRate: 16000,
+      channelCount: 1,
+    },
+  });
+  if (gen !== generation) {
+    // Stopped while the permission prompt / device open was pending.
+    s.getTracks().forEach((t) => t.stop());
+    return;
+  }
+  // Assigned as we go so teardown() can release whatever got opened if a
+  // later step throws.
+  stream = s;
+  const c = (ctx = new AudioContext({ sampleRate: 16000 }));
+  const src = (source = c.createMediaStreamSource(s));
+  const p = (proc = c.createScriptProcessor(4096, 1, 1));
+  p.onaudioprocess = (e) => {
+    const ch = e.inputBuffer.getChannelData(0);
+    // Float32 [-1..1] -> Int16 [-32768..32767].
+    const int16 = new Int16Array(ch.length);
+    for (let i = 0; i < ch.length; i++) {
+      const v = Math.max(-1, Math.min(1, ch[i] ?? 0));
+      int16[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    void window.chatbox.whisperPushPcm(int16.buffer);
+  };
+  src.connect(p);
+  p.connect(c.destination);
+  running = true;
+}
+
+export const whisperCapture = {
+  isRunning(): boolean {
+    return running;
+  },
+  /** True while the mic is being opened. */
+  isStarting(): boolean {
+    return starting !== null;
+  },
+  /** Last mic error (e.g. permission denied), '' when none. */
+  lastError(): string {
+    return lastError;
+  },
+
+  /** Open the mic and stream PCM to main. Safe to call repeatedly. On
+   *  failure the dictation session in main is stopped too, so the mic
+   *  button doesn't stay "listening" with no audio. */
+  start(): Promise<void> {
+    if (running) return Promise.resolve();
+    if (starting) return starting;
+    lastError = '';
+    const gen = generation;
+    const p: Promise<void> = open(gen)
+      .catch((e: unknown) => {
+        if (gen !== generation) return; // stopped meanwhile — not an error
+        teardown();
+        running = false;
+        lastError = `Microphone unavailable: ${(e as Error)?.message || String(e)}`;
+        console.warn('[whisper] mic capture failed:', e);
+        void window.chatbox.stopSpeechToText();
+      })
+      .finally(() => {
+        if (starting === p) starting = null;
+        notify();
+      });
+    starting = p;
+    notify();
+    return p;
+  },
+
+  /** Close the mic. Safe to call repeatedly or while start() is pending
+   *  (the pending open is discarded when it resolves). */
+  stop(): void {
+    generation++;
+    const was = running || starting !== null;
+    starting = null;
+    teardown();
+    running = false;
+    if (was) notify();
+  },
+
+  /** Called on every start / stop / error. Returns an unsubscribe. */
+  subscribe(cb: Listener): () => void {
+    listeners.add(cb);
+    return () => {
+      listeners.delete(cb);
+    };
+  },
+};
+
+// Follow main's dictation state — subscribed once, for the window's life.
+let wired = false;
+function wire(): void {
+  if (wired || typeof window === 'undefined' || !window.chatbox?.onSpeechEvent) return;
+  wired = true;
+  window.chatbox.onSpeechEvent((e) => {
+    const ev = e as { event?: string; engine?: string };
+    if (ev.event === 'ready' && ev.engine === 'whisper') void whisperCapture.start();
+    else if (ev.event === 'stopped' || ev.event === 'fatal') whisperCapture.stop();
+  });
+}
+wire();

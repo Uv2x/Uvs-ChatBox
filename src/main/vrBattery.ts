@@ -5,7 +5,8 @@
 // says it reports battery AND Prop_DeviceBatteryPercentage reads back without
 // an error. Quest Touch controllers over Link answer UnknownProperty, so they
 // are left out instead of showing a fake 0% (which also fired false
-// low-battery toasts). The Quest headset itself does report over Link.
+// low-battery toasts). The Quest headset itself says it reports over Link,
+// but often reads a constant 0%; such readings are dropped too (toDevices).
 //
 // Runs through a long-lived PowerShell + inline-C# helper (psHelper.ts,
 // compiled once) that answers one JSON line per request. Each request
@@ -256,12 +257,24 @@ function deviceName(d: RawDevice, roles: Map<string, string>): string {
   return human ? humanize(human) : 'Tracker';
 }
 
+/** False for a reading of exactly 0% while not charging. A Quest over Link
+ *  or Virtual Desktop says its headset "provides battery" yet always reads
+ *  0.00, which put "🥽0%" in the chatbox; a device really at 0% is switched
+ *  off and can't report anyway. */
+export function hasBatteryReading(d: { percent: number; charging: boolean }): boolean {
+  return d.percent > 0 || d.charging;
+}
+
 /** Headset first, then left/right controllers, then trackers (SteamVR order);
- *  repeated names get numbered ("Tracker 1", "Tracker 2"). */
+ *  repeated names get numbered ("Tracker 1", "Tracker 2"). Devices with no
+ *  real reading (see hasBatteryReading) are left out. */
 export function toDevices(raw: RawDevice[], roles: Map<string, string>): BatteryDevice[] {
   const rank = (d: RawDevice) =>
     d.kind === 'hmd' ? 0 : d.kind === 'controller' ? 1 + d.role / 10 : 2;
-  const sorted = raw.map((d, i) => ({ d, i })).sort((a, b) => rank(a.d) - rank(b.d) || a.i - b.i);
+  const sorted = raw
+    .filter(hasBatteryReading)
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => rank(a.d) - rank(b.d) || a.i - b.i);
   const devices = sorted.map(({ d }) => ({
     kind: d.kind,
     name: deviceName(d, roles),

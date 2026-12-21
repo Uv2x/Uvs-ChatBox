@@ -134,11 +134,18 @@ public static class UvPcStats {
     return r;
   }
 
-  // ---- Network: bytes on the busiest connected interface with a gateway ----
+  // ---- Network: byte counters of every connected interface with a gateway ----
+  // All of them, not just one: the busiest one right now is picked in
+  // TypeScript from the change between two readings. Picking here by total
+  // bytes would choose the interface that moved the most since it came up,
+  // e.g. a docked laptop's idle Wi-Fi instead of the Ethernet in use.
   static string Net() {
-    long bestRx = -1, rx = 0, tx = 0;
-    try {
-      foreach (var ni in NetworkInterface.GetAllNetworkInterfaces()) {
+    var sb = new StringBuilder("[");
+    bool first = true;
+    NetworkInterface[] all;
+    try { all = NetworkInterface.GetAllNetworkInterfaces(); } catch { return "[]"; }
+    foreach (var ni in all) {
+      try {
         if (ni.OperationalStatus != OperationalStatus.Up) continue;
         if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
         bool gw = false;
@@ -146,10 +153,14 @@ public static class UvPcStats {
           if (!g.Address.Equals(System.Net.IPAddress.Any) && !g.Address.Equals(System.Net.IPAddress.IPv6Any)) gw = true;
         if (!gw) continue;
         var s = ni.GetIPStatistics();
-        if (s.BytesReceived > bestRx) { bestRx = s.BytesReceived; rx = s.BytesReceived; tx = s.BytesSent; }
-      }
-    } catch { }
-    return bestRx < 0 ? "null" : "{\"rx\":" + rx + ",\"tx\":" + tx + "}";
+        if (!first) sb.Append(',');
+        first = false;
+        sb.Append("{\"id\":").Append(J(ni.Id))
+          .Append(",\"rx\":").Append(s.BytesReceived)
+          .Append(",\"tx\":").Append(s.BytesSent).Append('}');
+      } catch { } // one odd adapter shouldn't hide the others
+    }
+    return sb.Append(']').ToString();
   }
 
   static string J(string s) { return "\"" + s.Replace("\\", "\\\\").Replace("\"", "'") + "\""; }
@@ -216,9 +227,17 @@ export interface RawGpu {
   usedMB: number | null;
 }
 
+/** Byte counters of one network interface since it came up. */
+export interface NetCounters {
+  /** NetworkInterface.Id (a GUID on Windows), stable while it stays up. */
+  id: string;
+  rx: number;
+  tx: number;
+}
+
 interface RawPc {
   gpus?: RawGpu[];
-  net?: { rx: number; tx: number } | null;
+  net?: NetCounters[];
   error?: string;
 }
 
@@ -264,6 +283,37 @@ export function pickGpu(gpus: RawGpu[]): RawGpu | null {
   return best;
 }
 
+/** Download / upload in Mbps between two readings, from the interface that
+ *  moved the most bytes in between (the one in use now). Interfaces missing
+ *  from the earlier reading are skipped, so switching networks can't show a
+ *  spike of everything the new one moved since it came up. Null when no
+ *  interface gives a sane answer (counter reset, impossible speed). */
+export function netRates(
+  prev: NetCounters[],
+  cur: NetCounters[],
+  sec: number,
+): { down: number; up: number } | null {
+  if (!(sec > 0)) return null;
+  const before = new Map(prev.map((n) => [n.id, n]));
+  let best: { down: number; up: number } | null = null;
+  let bestBytes = -1;
+  for (const n of cur) {
+    const p = before.get(n.id);
+    if (!p) continue;
+    const dRx = n.rx - p.rx;
+    const dTx = n.tx - p.tx;
+    if (dRx < 0 || dTx < 0) continue;
+    const down = (dRx * 8) / 1e6 / sec;
+    const up = (dTx * 8) / 1e6 / sec;
+    if (down > 100_000 || up > 100_000) continue;
+    if (dRx + dTx > bestBytes) {
+      bestBytes = dRx + dTx;
+      best = { down: +down.toFixed(1), up: +up.toFixed(1) };
+    }
+  }
+  return best;
+}
+
 function cpuTimes(): { idle: number; total: number } {
   let idle = 0;
   let total = 0;
@@ -283,7 +333,7 @@ export class StatsCollector {
   private inFlight: Promise<void> | null = null;
   private last: RawPc | null = null;
   private prevCpu = cpuTimes();
-  private prevNet: { rx: number; tx: number; at: number } | null = null;
+  private prevNet: { list: NetCounters[]; at: number } | null = null;
   private net: { down: number; up: number } | null = null;
   /** Last GPU load, held through a reading that has none. */
   private lastLoad: { value: number; at: number } | null = null;
@@ -390,7 +440,7 @@ export class StatsCollector {
           return;
         }
         this.last = raw;
-        this.updateNet(raw.net ?? null);
+        this.updateNet(Array.isArray(raw.net) ? raw.net : []);
       })
       .finally(() => {
         if (this.inFlight === p) this.inFlight = null;
@@ -399,21 +449,22 @@ export class StatsCollector {
     return p;
   }
 
-  private updateNet(n: { rx: number; tx: number } | null): void {
-    if (!n) return;
+  private updateNet(list: NetCounters[]): void {
+    // No connected interface: the connection dropped. Clear the speed rather
+    // than showing the last one forever.
+    if (list.length === 0) {
+      this.prevNet = null;
+      this.net = null;
+      return;
+    }
     const at = Date.now();
     const prev = this.prevNet;
-    this.prevNet = { rx: n.rx, tx: n.tx, at };
+    this.prevNet = { list, at };
     if (!prev) return;
-    const sec = (at - prev.at) / 1000;
-    const dRx = n.rx - prev.rx;
-    const dTx = n.tx - prev.tx;
-    // A counter reset or a switch to another network gives nonsense; skip it.
-    if (sec <= 0 || dRx < 0 || dTx < 0) return;
-    const down = (dRx * 8) / 1e6 / sec;
-    const up = (dTx * 8) / 1e6 / sec;
-    if (down > 100_000 || up > 100_000) return;
-    this.net = { down: +down.toFixed(1), up: +up.toFixed(1) };
+    // A reading with nothing sane (counter reset, only new interfaces) keeps
+    // the last speed for this one interval.
+    const rates = netRates(prev.list, list, (at - prev.at) / 1000);
+    if (rates) this.net = rates;
   }
 
   /** NVIDIA's own tool, at most every 15 s (temperature changes slowly). */

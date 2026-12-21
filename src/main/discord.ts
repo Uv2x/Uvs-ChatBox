@@ -27,6 +27,7 @@ export interface DiscordActivity {
 
 export type DiscordState =
   | 'off'
+  | 'no-id' // presence is on but no Application ID has been entered
   | 'connecting'
   | 'connected'
   | 'no-client' // Discord app not running / no pipe
@@ -35,6 +36,9 @@ export type DiscordState =
 
 const UPDATE_MS = 15_000; // stay well under Discord's ~5/20s rate limit
 const RECONNECT_MS = 12_000;
+/** Settings are saved on every keystroke while the ID is typed; wait for
+ *  the typing to stop before (re)connecting with it. */
+const RECONFIGURE_DEBOUNCE_MS = 800;
 
 export class DiscordPresence extends EventEmitter {
   private sock: net.Socket | null = null;
@@ -46,6 +50,7 @@ export class DiscordPresence extends EventEmitter {
   private lastSentAt = 0;
   private flushTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private configTimer: NodeJS.Timeout | null = null;
   private stateStr: DiscordState = 'off';
   private lastError = '';
 
@@ -53,19 +58,30 @@ export class DiscordPresence extends EventEmitter {
     return { state: this.stateStr, error: this.lastError };
   }
 
-  /** Apply enabled + clientId. Connects, reconnects on id change, or shuts down. */
+  /** Apply enabled + clientId. Connects, reconnects on id change, or shuts
+   *  down. Turning off is immediate; a new id waits until the typing stops. */
   reconfigure(enabled: boolean, clientId: string): void {
+    if (this.configTimer) {
+      clearTimeout(this.configTimer);
+      this.configTimer = null;
+    }
     const id = (clientId ?? '').trim();
-    if (!enabled || !id) {
-      this.enabled = false;
+    if (!enabled) {
       this.teardown('off');
       return;
     }
+    if (!id) {
+      this.teardown('no-id', false, 'Paste your Discord Application ID');
+      return;
+    }
     if (this.enabled && id === this.clientId && (this.sock || this.reconnectTimer)) return;
-    this.enabled = true;
-    this.clientId = id;
-    this.teardown('connecting', true); // keep enabled; drop old socket
-    this.connect();
+    this.configTimer = setTimeout(() => {
+      this.configTimer = null;
+      this.enabled = true;
+      this.clientId = id;
+      this.teardown('connecting', true); // keep enabled; drop old socket
+      this.connect();
+    }, RECONFIGURE_DEBOUNCE_MS);
   }
 
   /** Push the latest activity (throttled). Null clears presence. */
@@ -239,7 +255,7 @@ export class DiscordPresence extends EventEmitter {
     }
   }
 
-  private teardown(state: DiscordState, keepEnabled = false): void {
+  private teardown(state: DiscordState, keepEnabled = false, err = ''): void {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -258,10 +274,14 @@ export class DiscordPresence extends EventEmitter {
     }
     this.ready = false;
     if (!keepEnabled) this.enabled = false;
-    this.setState(state);
+    this.setState(state, err);
   }
 
   stop(): void {
+    if (this.configTimer) {
+      clearTimeout(this.configTimer);
+      this.configTimer = null;
+    }
     this.teardown('off');
   }
 }

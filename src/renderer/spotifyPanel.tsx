@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppSettings, MediaInfo } from '../shared/types';
 import { renderBar, BAR_STYLES, type BarStyle } from '../shared/progressBar';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
@@ -93,6 +93,17 @@ export function SpotifyPanel(props: {
     });
   };
   const barPreview = `♪ Song Title ${renderBar(0.62, mp.style, mp.width)} 2:14/3:45`;
+  // Width box: keep what's typed while typing ("12" passes through "1"),
+  // clamp to 3–20 when the box loses focus.
+  const [widthText, setWidthText] = useState<string | null>(null);
+  const commitWidth = () => {
+    if (widthText === null) return;
+    const n = Math.round(Number(widthText));
+    const w =
+      Number.isFinite(n) && widthText.trim() !== '' ? Math.max(3, Math.min(20, n)) : mp.width;
+    setWidthText(null);
+    if (w !== mp.width) patchBar({ width: w });
+  };
 
   return (
     <div className="feat">
@@ -134,10 +145,21 @@ export function SpotifyPanel(props: {
                 type="number"
                 min={3}
                 max={20}
-                value={mp.width}
-                onChange={(e) =>
-                  patchBar({ width: Math.max(3, Math.min(20, Number(e.target.value) || 8)) })
-                }
+                value={widthText ?? mp.width}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setWidthText(v);
+                  // Already a whole number in range (spinner arrows, "12"):
+                  // apply now so the preview follows.
+                  const n = Number(v);
+                  if (v.trim() !== '' && Number.isInteger(n) && n >= 3 && n <= 20) {
+                    patchBar({ width: n });
+                  }
+                }}
+                onBlur={commitWidth}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitWidth();
+                }}
               />
             </Field>
           </div>
@@ -149,8 +171,10 @@ export function SpotifyPanel(props: {
 
         <FeatSection title="Live lyrics">
           <p className="small muted">
-            Shows the current synced lyric line under the song name, updated every live tick.
-            Source: LRCLib (free, no account). Best coverage on mainstream tracks.
+            Shows the line being sung under the song name. It changes when the singer moves on to
+            the next line, at most once every few seconds (set below), and clears during
+            instrumental breaks. Source: LRCLib (free, no account). Best coverage on mainstream
+            tracks.
           </p>
           <Check
             checked={lyricsOn}
@@ -167,7 +191,7 @@ export function SpotifyPanel(props: {
           )}
           {lyricsOn && (
             <>
-              <Field label={`Update lyrics every ${ll.intervalSec ?? 2}s`}>
+              <Field label={`Change the lyric line at most every ${ll.intervalSec ?? 2}s`}>
                 <input
                   type="range"
                   min={1}
@@ -225,6 +249,10 @@ function NowPlayingHero(props: { tile?: boolean }) {
   const [media, setMedia] = useState<MediaInfo | null>(null);
   const [gotAt, setGotAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
+  // What the last poll reported. The bar is re-anchored only when this
+  // changes: many apps report the same position for several polls, and
+  // re-anchoring on each one made the bar snap back every 3 s.
+  const lastSeen = useRef('');
   useEffect(() => {
     let cancelled = false;
     const poll = () =>
@@ -233,7 +261,11 @@ function NowPlayingHero(props: { tile?: boolean }) {
         .then((m) => {
           if (cancelled) return;
           setMedia(m);
-          setGotAt(Date.now());
+          const seen = m ? `${m.title}\u0000${m.artist}\u0000${m.playing}\u0000${m.position}` : '';
+          if (seen !== lastSeen.current) {
+            lastSeen.current = seen;
+            setGotAt(Date.now());
+          }
         })
         .catch(() => {});
     poll();

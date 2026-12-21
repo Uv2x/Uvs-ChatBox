@@ -112,3 +112,26 @@ test('pc: the chatbox line shows VRAM in use when known', () => {
     '🖥️ VRAM 15.7GB',
   );
 });
+
+test('second row: one line only, without the pinned statuses', () => {
+  const { formatSingleModule } = require(path.join(dist, 'formatter.js'));
+  const out = formatSingleModule(
+    {
+      settings: {
+        modules: [{ id: 'ping', enabled: false, order: 0, template: '📶 {ping}ms' }],
+        customText: '',
+        clock24h: true,
+      },
+      media: null,
+      stats: null,
+      audio: null,
+      battery: null,
+      afk: null,
+      tzIndex: 0,
+      ping: { ms: 20, label: 'Europe' },
+      pinnedTexts: ['🗺️ Exploring worlds'],
+    },
+    'ping',
+  );
+  assert.equal(out, '📶 20ms');
+});

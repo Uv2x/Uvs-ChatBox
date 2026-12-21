@@ -39,7 +39,7 @@ const STOP_MS = 250;
 const STATE_EVERY_MS = 200;
 /** Repeats of the same one-shot closer than this are dropped. */
 const ONCE_GAP_MS = 400;
-/** Ignore custom parameters this long after an avatar change. */
+/** Ignore sit / crouch / custom parameters this long after an avatar change. */
 const AVATAR_SETTLE_MS = 1500;
 
 const PREFIX = '/avatar/parameters/';
@@ -64,6 +64,8 @@ export class MotionDetector extends EventEmitter {
   private custom = new Map<string, boolean>();
   /** When the avatar last changed: VRChat then re-sends current values. */
   private avatarAt = 0;
+  /** Last value given to setEnabled (assumed on until told otherwise). */
+  private enabled = true;
 
   constructor(private readonly config: () => MotionSoundsConfig | undefined) {
     super();
@@ -115,16 +117,20 @@ export class MotionDetector extends EventEmitter {
         }
         break;
       }
+      // Seated / Upright right after an avatar change are the avatar's current
+      // pose (reset() cleared ours), not you sitting or crouching just now —
+      // so don't play a sound for them, or switching avatars in a chair
+      // plays "sit" (maybe through your mic).
       case 'Seated': {
         const s = num > 0.5;
-        if (s && !this.seated) this.fire('sit', now);
+        if (s && !this.seated && this.settled(now)) this.fire('sit', now);
         this.seated = s;
         break;
       }
       case 'Upright': {
         if (!this.crouched && num < CROUCH_ENTER) {
           this.crouched = true;
-          if (!this.seated) this.fire('crouch', now);
+          if (!this.seated && this.settled(now)) this.fire('crouch', now);
         } else if (this.crouched && num > CROUCH_LEAVE) {
           this.crouched = false;
         }
@@ -165,11 +171,25 @@ export class MotionDetector extends EventEmitter {
     this.pushState(Date.now(), true);
   }
 
+  /** Movement Sounds turned on/off. Turning it off forgets the movement
+   *  state (and tells the player to stop any loop), so turning it back on
+   *  doesn't resume a walk that ended while nothing was being fed. */
+  setEnabled(on: boolean): void {
+    const was = this.enabled;
+    this.enabled = on;
+    if (was && !on) this.reset();
+  }
+
   dispose(): void {
     this.clearPending();
     if (this.stateTimer) clearTimeout(this.stateTimer);
     this.stateTimer = null;
     this.removeAllListeners();
+  }
+
+  /** Past the window after an avatar change in which VRChat re-sends values. */
+  private settled(now: number): boolean {
+    return now - this.avatarAt > AVATAR_SETTLE_MS;
   }
 
   private speed(): number {
@@ -224,7 +244,7 @@ export class MotionDetector extends EventEmitter {
     this.custom.set(name, on);
     // Values VRChat re-sends right after an avatar change are just the
     // avatar's current state, not something you turned on.
-    if (on && !was && now - this.avatarAt > AVATAR_SETTLE_MS) this.fire(`custom:${name}`, now);
+    if (on && !was && this.settled(now)) this.fire(`custom:${name}`, now);
   }
 
   private fire(id: string, now: number): void {

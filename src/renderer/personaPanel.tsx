@@ -152,6 +152,25 @@ export function PersonaPanel(props: {
     setBusyAction(null);
   };
 
+  /** Use the persona's style for the AI line (✨ on Control). Writes the same
+   *  text box as Settings → AI, so the user can still edit it there. */
+  const applyAiPersona = (p: PersonaPreset) => {
+    setBusyAction('ai');
+    const ai = settings.ai ?? {
+      enabled: false,
+      apiKey: '',
+      model: 'claude-opus-5-5',
+      persona: '',
+    };
+    onPersist({ ...settings, ai: { ...ai, persona: p.systemPrompt } });
+    flash(
+      ai.enabled
+        ? `AI lines now use the ${p.name} style`
+        : `AI style set to ${p.name} — turn on AI in Settings to use it`,
+    );
+    setBusyAction(null);
+  };
+
   const testVoice = (p: PersonaPreset) => {
     const sample = p.phrasePack[0]?.text ?? 'hello';
     speakWithPersona(sample, p);
@@ -165,8 +184,7 @@ export function PersonaPanel(props: {
         desc={
           <>
             Each persona brings a voice (TTS), a pack of ready-made lines, an auto-responder message
-            and its own wording for statuses (e.g. &quot;afk&quot; becomes &quot;afk-desu~&quot;
-            under Anime). Nothing changes until you use the buttons below.
+            and a style for AI-written lines. Nothing changes until you use the buttons below.
           </>
         }
       />
@@ -214,6 +232,14 @@ export function PersonaPanel(props: {
                 >
                   Use its auto-responder message
                 </button>
+                <button
+                  className="btn ghost tiny"
+                  onClick={() => applyAiPersona(active)}
+                  disabled={busyAction !== null}
+                  title="Sets the persona text in Settings → AI, used by ✨ AI on the Control tab"
+                >
+                  Use as AI persona
+                </button>
               </div>
             </FeatSection>
 
@@ -222,16 +248,6 @@ export function PersonaPanel(props: {
                 {active.phrasePack.map((ph, i) => (
                   <span key={i} className="phrase-chip" title={ph.text}>
                     <b>{ph.label}</b> · {ph.text}
-                  </span>
-                ))}
-              </div>
-            </FeatSection>
-
-            <FeatSection title="Status wording">
-              <div className="phrase-preview">
-                {Object.entries(active.statusVariants).map(([statusId, variant]) => (
-                  <span key={statusId} className="phrase-chip">
-                    <b>{statusId}</b> · {variant}
                   </span>
                 ))}
               </div>

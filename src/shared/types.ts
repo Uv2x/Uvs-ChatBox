@@ -469,6 +469,9 @@ export interface MediaInfo {
   artist: string;
   album: string;
   position?: number;
+  /** Unix ms at which `position` was true (media.ts advances a playing
+   *  song's position to "now" before returning it). */
+  positionAt?: number;
   duration?: number;
 }
 
