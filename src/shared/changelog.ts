@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.14',
+    date: '2026-12-22',
+    changes: [
+      '🧹 A big fix-up release. Your settings are now saved safely: no lost scheduled messages, no profile jumping back, and a damaged settings file is restored from a backup.',
+      '💊 The Pill Chatbox is back! With one line of text, the bubble is almost half as tall. Turn it on in Settings, under Chatbox. It’s a trick, so a VRChat update could stop it again.',
+      '💬 New messages show right away, even with several pins. Clear also removes your pins, scheduled messages no longer replace each other, and you’re told when a message wasn’t sent.',
+      '🎵 Live lyrics follow pause, skip and sped-up songs. The app also warns you before quitting if VRChat is using the virtual cable as your mic.',
+      '🗣️ Voice Commands can now set a status, switch profile, clear the chatbox and more. Low-battery alerts in VR work without live updates.',
+      '👀 Easier to read and use: clear button text in every theme, a bigger VR layout, and everything works with the keyboard.',
+    ],
+  },
+  {
     version: '1.1.13',
     date: '2026-12-21',
     changes: [
