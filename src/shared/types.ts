@@ -2,7 +2,6 @@
 
 import type { PillSettings } from './chatboxText';
 import type { ClubQuietConfig } from './clubs';
-import type { AvatarCounter, CounterValues } from './counters';
 import type { HotkeyId } from './hotkeys';
 import type {
   QuickPhrase,
@@ -47,7 +46,6 @@ export type ModuleId =
   | 'weather' // Weather module (ported from VRCOSC) — Open-Meteo, no API key
   | 'battery' // PC / laptop battery percent + charging state
   | 'session' // "in VR 2h 14m" — time since VRChat.exe launched
-  | 'counters' // Avatar Counters: "booped 12x" (main/avatarCounters.ts)
   | 'ping'; // "📶 238ms" — round trip to the instance's region (main/ping.ts)
 
 export interface ModuleConfig {
@@ -133,9 +131,6 @@ export interface AppSettings {
   /** Quiet in Clubs: no song line and no Music Through Mic at a DJ set. */
   clubQuiet?: ClubQuietConfig;
 
-  /** Avatar Counters. The numbers belong to main (see settingsRules.ts). */
-  avatarCounters?: AvatarCounter[];
-  counterValues?: CounterValues;
   /** The last VRMode VRChat reported (1 = VR, 0 = desktop) and when. Only main
    *  changes it. */
   vrModeSeen?: { mode: number; at: number };
@@ -694,11 +689,6 @@ export const IPC = {
   HOTKEY_HOLD: 'hotkeys:hold',
   // ---- Quiet in Clubs ----
   CLUB_STATE: 'club:state', // asked for, and pushed on change
-  // ---- Avatar Counters ----
-  COUNTERS_GET: 'counters:get',
-  COUNTERS_UPDATE: 'counters:update', // pushed to renderer
-  COUNTERS_RESET: 'counters:reset',
-  COUNTERS_HEARD: 'counters:heard',
   // ---- Settings backups ----
   BACKUPS_LIST: 'backups:list',
   BACKUPS_RESTORE: 'backups:restore',

@@ -69,9 +69,7 @@ import { pillWay } from '../shared/chatboxText';
 import { PinRotation, turnOver } from '../shared/pinRotation';
 import { SCHEDULE_SHOW_MS, nextDue } from '../shared/schedule';
 import { NO_CLUB, clubState, type ClubState } from '../shared/clubs';
-import { NO_COUNTS, countersLine, forSession, type CounterValues } from '../shared/counters';
 import { PressGate, hotkeyList, type HotkeyProblem } from '../shared/hotkeys';
-import { AvatarCounters } from './avatarCounters';
 import { WeatherProvider } from './weather';
 import { VoiceCommandMatcher } from './voiceCommands';
 import { WhisperRecognizer } from './whisperStt';
@@ -178,10 +176,6 @@ const friendAlerts = new FriendAlerter({
 // the renderer turns into sounds (it owns audio output + device choice).
 const motion = new MotionDetector(() => store.get().motionSounds);
 const musicCapture = new MusicCapture();
-// Avatar Counters: the numbers are kept here and saved a moment later.
-const avatarCounters = new AvatarCounters(() => store.get().avatarCounters);
-let counterValues: CounterValues = NO_COUNTS;
-let countersSaveTimer: NodeJS.Timeout | null = null;
 const motionDir = (): string => path.join(app.getPath('userData'), 'motion-sounds');
 const MOTION_EXTS = ['mp3', 'wav', 'ogg', 'flac', 'm4a'];
 const MOTION_MAX_BYTES = 15 * 1024 * 1024;
@@ -446,6 +440,8 @@ function createWindow(): void {
       sandbox: false,
     },
   });
+
+  watchWindow(win);
 
   if (isDev && devServerUrl) {
     win.loadURL(devServerUrl).catch((err) => {
@@ -749,7 +745,6 @@ function reconfigureVrchatWatch(settings: AppSettings): void {
     settings.discord?.enabled === true || // {session} + the elapsed timer
     settings.motionSounds?.enabled === true || // VRChat closing mid-walk stops the loop
     vrchatLogNeeded(settings) || // the world is only true while VRChat runs
-    settings.avatarCounters?.some((c) => c.perSession) || // these start again with VRChat
     usesCable(settings) || // warn on quit while VRChat listens to the cable
     settings.sessionRecap?.enabled === true; // a session ends when VRChat closes
   if (needed) vrchatWatch.start();
@@ -1006,25 +1001,6 @@ function checkClub(): void {
   }
 }
 
-// ---- Avatar Counters ---------------------------------------------------
-
-/** The numbers changed: show them, and save once it's calm. */
-function setCounts(next: CounterValues): void {
-  if (next === counterValues) return;
-  counterValues = next;
-  win?.webContents.send(IPC.COUNTERS_UPDATE, counterValues.counts);
-  refreshLiveSoon(200);
-  countersSaveTimer ??= setTimeout(saveCounts, 2000);
-}
-
-function saveCounts(): void {
-  if (countersSaveTimer) clearTimeout(countersSaveTimer);
-  countersSaveTimer = null;
-  store
-    .save({ ...store.get(), counterValues })
-    .catch((e) => log.error('[counters] save failed:', e));
-}
-
 /** Fill {tokens} from current app state; unknown/empty tokens collapse out. */
 function discordSubstitute(
   tpl: string,
@@ -1168,7 +1144,6 @@ function composeChatbox(readings: FormatInput): string {
   const input: FormatInput = {
     ...readings,
     ...(songHidden() ? { media: null, currentLyric: null } : {}),
-    counters: countersLine(settings.avatarCounters, counterValues.counts),
   };
   const clipPick = settings.chatboxClips?.enabled ? pickClip(input) : null;
   // What the user sent is shown above the clip, or it would seem lost.
@@ -1908,7 +1883,6 @@ function registerIpc(): void {
     explicitLive = false;
     stopLive();
     const fresh = await store.reset();
-    setCounts({ counts: {}, session: counterValues.session });
     engine.reset(fresh.state);
     applySettings(fresh);
     return fresh;
@@ -2201,13 +2175,6 @@ function registerIpc(): void {
   safeHandle(IPC.HOTKEY_PROBLEMS, null, () => hotkeyProblems);
   safeHandle(IPC.HOTKEY_HOLD, null, (hold) => holdHotkeys(hold === true));
   safeHandle(IPC.CLUB_STATE, null, () => club);
-  safeHandle(IPC.COUNTERS_GET, null, () => counterValues.counts);
-  safeHandle(IPC.COUNTERS_HEARD, null, () => avatarCounters.recent());
-  safeHandle(IPC.COUNTERS_RESET, IdSchema, (id) => {
-    const counts = { ...counterValues.counts };
-    delete counts[id];
-    setCounts({ ...counterValues, counts });
-  });
   // What Discord presence would show right now (panel preview).
   safeHandle(IPC.DISCORD_PREVIEW, null, () => discordLines(store.get()));
 
@@ -2403,7 +2370,6 @@ function registerIpc(): void {
       ...restored,
       state: engine.getState(),
       scheduled: cur.scheduled,
-      counterValues: cur.counterValues,
     }));
     return true;
   });
@@ -2574,6 +2540,62 @@ function stopRefreshLoop(): void {
 function setConn(patch: Partial<ConnStatus>): void {
   conn = { ...conn, ...patch };
   win?.webContents.send(IPC.CONN_UPDATE, conn);
+}
+
+/** Show what came in from VRChat, at most four times a second. A busy avatar
+ *  sends thousands of values a second, and the window redrew for each one. */
+let connTimer: NodeJS.Timeout | null = null;
+function tellConnSoon(): void {
+  connTimer ??= setTimeout(() => {
+    connTimer = null;
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.CONN_UPDATE, conn);
+  }, 250);
+}
+
+/** How often the window is asked for a sign of life, and how many times in a
+ *  row it may stay silent before it counts as frozen. */
+const ALIVE_MS = 10_000;
+const ALIVE_MISSES = 3;
+
+/** Start a frozen or crashed window again. Sending goes on meanwhile: that is
+ *  done here, not in the window. (Electron's own 'unresponsive' only comes
+ *  when someone clicks in the frozen window.) */
+function watchWindow(w: BrowserWindow): void {
+  let asked = 0; // which question is waiting for an answer (0 = none)
+  let count = 0;
+  let missed = 0;
+  let restarts = 0;
+  const timer = setInterval(() => {
+    if (w.isDestroyed() || w.webContents.isLoading() || w.webContents.isCrashed()) return;
+    if (asked) {
+      if (++missed < ALIVE_MISSES) return;
+      log.warn('[window] frozen, starting it again');
+      asked = 0;
+      missed = 0;
+      w.webContents.forcefullyCrashRenderer();
+      return;
+    }
+    const mine = ++count;
+    asked = mine;
+    const answered = () => {
+      if (asked !== mine) return;
+      asked = 0;
+      missed = 0;
+    };
+    w.webContents.executeJavaScript('0').then(answered, answered);
+  }, ALIVE_MS);
+  // A page stopped in the developer tools is not frozen.
+  if (isDev) clearInterval(timer);
+  w.on('closed', () => clearInterval(timer));
+  w.webContents.on('render-process-gone', (_e, d) => {
+    asked = 0;
+    missed = 0;
+    if (d.reason === 'clean-exit' || isQuitting || w.isDestroyed()) return;
+    log.warn(`[window] stopped (${d.reason})`);
+    // One that keeps crashing is left alone.
+    if (++restarts > 3) return;
+    setTimeout(() => !w.isDestroyed() && w.webContents.reload(), 500);
+  });
 }
 
 // ---- Built-in updater: GitHub Releases via electron-updater ----
@@ -2784,9 +2806,8 @@ function wireEventSources(): void {
     vrchatVrMode = null;
   });
   vrchatWatch.on('started', () => void pushDiscord(store.get()));
-  // VRChat is running: counters for "this session" may have to start again.
+  // VRChat is running, and its real start time is known.
   vrchatWatch.on('session', (since: number) => {
-    setCounts(forSession(counterValues, store.get().avatarCounters, since));
     const seen = store.get().vrModeSeen;
     if (vrchatVrMode === null && seen && seen.at >= since) {
       vrchatVrMode = seen.mode;
@@ -2813,10 +2834,9 @@ function wireEventSources(): void {
 
   // Live OSC parameter monitor (spec §12).
   osc.on('monitor', (m: { address: string; value: string; at: number }) => {
-    avatarCounters.feed(m.address, m.value);
     if (store.get().motionSounds?.enabled) motion.feed(m.address, m.value);
     conn.monitor = [m, ...conn.monitor].slice(0, 20);
-    win?.webContents.send(IPC.CONN_UPDATE, conn);
+    tellConnSoon();
   });
 
   // OSC transport errors -> health + auto-reconnect (spec §2/§12).
@@ -2862,11 +2882,6 @@ function wireEventSources(): void {
   engine.on('profile', (profileId: string) => applyProfile(profileId));
   engine.on('set-paused', (paused: boolean) => void pauseAll(paused));
   engine.on('stop-dictation', stopDictation);
-  avatarCounters.on('hit', (ids: string[]) => {
-    const counts = { ...counterValues.counts };
-    for (const id of ids) counts[id] = (counts[id] ?? 0) + 1;
-    setCounts({ ...counterValues, counts });
-  });
 
   // Pin-cycle: when a sendText fires (phrase, status, etc.) while pin
   // mode is on, the engine asks the live loop to compose + send NOW
@@ -2995,8 +3010,6 @@ app.whenReady().then(async () => {
     settings = await store.load();
   }
   if (!store.recovery) void pruneMotionSounds(settings);
-
-  counterValues = { ...NO_COUNTS, ...settings.counterValues };
 
   // Initialize Phase 1 engine pieces now that settings exist.
   safety = new SafetyGuard(settings.safety);
@@ -3254,12 +3267,18 @@ app.on('before-quit', (e) => {
     stateSaveTimer = null;
     saveState();
   }
-  if (countersSaveTimer) saveCounts();
   const giveUp = new Promise((r) => setTimeout(r, 3000));
   void Promise.race([
     Promise.allSettled([store.flushed(), saveSessionSoFar(), sessionSaving]),
     giveUp,
-  ]).then(() => app.quit());
+  ]).then(() => {
+    app.quit();
+    // A frozen window can't close itself. Left behind, it would keep running
+    // without the app and block the next install.
+    setTimeout(() => {
+      if (win && !win.isDestroyed()) win.destroy();
+    }, 2000);
+  });
 });
 app.on('quit', () => {
   if (tray && !tray.isDestroyed()) tray.destroy();

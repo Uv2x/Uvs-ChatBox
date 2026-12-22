@@ -2393,7 +2393,7 @@ body::before {
   background: rgba(255, 255, 255, 0.08);
 }
 
-/* ---- Shortcut picker, Avatar Counters ---- */
+/* ---- Shortcut picker ---- */
 .hk {
   display: flex;
   flex-wrap: wrap;
@@ -2425,11 +2425,6 @@ body::before {
   display: flex;
   flex-direction: column;
   flex: 0 1 300px;
-}
-.ctr-row {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
 /* ---- VRCOSC-ported panels ---- */

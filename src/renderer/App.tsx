@@ -60,7 +60,6 @@ import { PingPanel } from './pingPanel';
 import { NetworkPanel } from './networkPanel';
 import { WorldPanel } from './worldPanel';
 import { ClubNotice, ClubPanel } from './clubPanel';
-import { CountersPanel } from './countersPanel';
 import { useMicMix, useMotionSounds } from './motionSounds';
 import { useMicMusic } from './micMusic';
 import { NavIcon, FeatureIcon } from './icons';
@@ -1894,9 +1893,6 @@ export function App() {
                     {featureModule === 'world' && <WorldPanel settings={settings} />}
                     {featureModule === 'club' && (
                       <ClubPanel settings={settings} onPersist={persist} />
-                    )}
-                    {featureModule === 'counters' && (
-                      <CountersPanel settings={settings} onPersist={persist} />
                     )}
 
                     {/* AI Personality Mode — preset identity packs */}

@@ -49,7 +49,6 @@ const DEFAULTS: AppSettings = {
     { id: 'session', enabled: false, order: 13, template: '⏱️ in VR {session}' },
     // Round trip to the VRChat instance's region (main/ping.ts).
     { id: 'ping', enabled: false, order: 14, template: '📶 {ping}ms' },
-    { id: 'counters', enabled: false, order: 15, template: '{counters}' },
   ],
   updateIntervalSec: 3,
   clock24h: true,
@@ -91,7 +90,6 @@ const DEFAULTS: AppSettings = {
 
   hotkeys: {},
   clubQuiet: CLUB_DEFAULT,
-  avatarCounters: [],
 
   chatboxClips: {
     enabled: false,
@@ -354,7 +352,7 @@ const DEFAULTS: AppSettings = {
 
 /** Older settings.json files still carry the keys of features that were
  *  removed (Macros & Timelines, Status Relay, Pill Chatbox, Streamer mode,
- *  the unused AI switches, the second AFK timer). Strip them on load so they
+ *  the unused AI switches, the second AFK timer, Avatar Counters). Strip them on load so they
  *  don't linger forever. Also drops the default "Streaming" status (only if
  *  unchanged) and moves anyone on the removed Streamer persona to Chill. */
 /** Old model ids (from earlier versions' dropdown) → current equivalents. */
@@ -376,7 +374,15 @@ function dropRemovedFeatures(s: AppSettings): AppSettings {
   const statuses = s.statuses.filter((st) => !(st.id === 'streaming' && st.text === '🔴 Live'));
   const streamingGone = statuses.length !== s.statuses.length;
   return {
-    ...strip(s, ['macros', 'timelines', 'relay', 'chatboxPill', 'pillMethod']),
+    ...strip(s, [
+      'macros',
+      'timelines',
+      'relay',
+      'chatboxPill',
+      'pillMethod',
+      'avatarCounters',
+      'counterValues',
+    ]),
     statuses,
     state: streamingGone
       ? {
@@ -754,9 +760,17 @@ export class SettingsStore {
     // Migrate older settings.json files that still have legacy module ids
     // (cpu, gpu, ram, instance). We drop them — they're replaced by the
     // single pcComponents module — and inject pcComponents if missing.
-    // `steamvrStats` is a removed feature — drop any orphaned module left in
-    // older settings.json files so it never lingers in the module list.
-    const LEGACY_IDS = new Set(['cpu', 'gpu', 'ram', 'instance', 'steamvrStats']);
+    // `steamvrStats` and `counters` are removed features — drop any orphaned
+    // module left in older settings.json files so it never lingers in the
+    // module list, or takes an empty turn in the second row.
+    const LEGACY_IDS = new Set<string>([
+      'cpu',
+      'gpu',
+      'ram',
+      'instance',
+      'steamvrStats',
+      'counters',
+    ]);
     let mods = over.modules && over.modules.length ? over.modules : base.modules;
     mods = mods.filter((m) => !LEGACY_IDS.has(m.id as string));
     // Inject ANY default module the saved file is missing by id. Without
@@ -849,6 +863,9 @@ export class SettingsStore {
       secondaryCycle: {
         ...(base.secondaryCycle ?? { enabled: false, intervalSec: 4, moduleIds: [] }),
         ...(over.secondaryCycle || {}),
+        moduleIds: (over.secondaryCycle?.moduleIds ?? base.secondaryCycle?.moduleIds ?? []).filter(
+          (id) => !LEGACY_IDS.has(id),
+        ),
       },
       vrchatLog: { ...(base.vrchatLog ?? { enabled: false }), ...(over.vrchatLog || {}) },
       friendAlerts: {

@@ -1022,7 +1022,6 @@ const SECOND_ROW_LINES: ReadonlyArray<readonly [ModuleId, string]> = [
   ['session', 'Session Timer'],
   ['custom', 'Custom Text'],
   ['vrchat', 'World & Players'],
-  ['counters', 'Avatar Counters'],
 ];
 
 /** Auto-backup list. Polls main once on mount; user picks a row and clicks

@@ -11,7 +11,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC } from '../shared/types';
 import type { ClubState } from '../shared/clubs';
-import type { HeardParam } from '../shared/counters';
 import type { HotkeyProblem } from '../shared/hotkeys';
 import type {
   SendResult,
@@ -223,7 +222,7 @@ const api = {
   setPaused: (paused: boolean): Promise<boolean> => ipcRenderer.invoke(IPC.PAUSE_SET, paused),
   onPauseUpdate: (cb: (p: boolean) => void) => sub<boolean>(IPC.PAUSE_UPDATE, cb),
 
-  // ---- Shortcuts, Quiet in Clubs, Avatar Counters ----
+  // ---- Shortcuts, Quiet in Clubs ----
   getHotkeyProblems: (): Promise<Record<string, HotkeyProblem>> =>
     ipcRenderer.invoke(IPC.HOTKEY_PROBLEMS),
   onHotkeyProblems: (cb: (p: Record<string, HotkeyProblem>) => void) =>
@@ -231,11 +230,6 @@ const api = {
   holdHotkeys: (hold: boolean): Promise<void> => ipcRenderer.invoke(IPC.HOTKEY_HOLD, hold),
   getClubState: (): Promise<ClubState> => ipcRenderer.invoke(IPC.CLUB_STATE),
   onClubState: (cb: (s: ClubState) => void) => sub<ClubState>(IPC.CLUB_STATE, cb),
-  getCounts: (): Promise<Record<string, number>> => ipcRenderer.invoke(IPC.COUNTERS_GET),
-  onCounts: (cb: (c: Record<string, number>) => void) =>
-    sub<Record<string, number>>(IPC.COUNTERS_UPDATE, cb),
-  resetCount: (id: string): Promise<void> => ipcRenderer.invoke(IPC.COUNTERS_RESET, id),
-  heardParams: (): Promise<HeardParam[]> => ipcRenderer.invoke(IPC.COUNTERS_HEARD),
 
   // ---- VRChat output-log snapshot ----
   getVrchatLog: (): Promise<{

@@ -1,5 +1,4 @@
 import type { ClubState } from '../shared/clubs';
-import type { HeardParam } from '../shared/counters';
 import type { HotkeyProblem } from '../shared/hotkeys';
 import type {
   AppSettings,
@@ -153,11 +152,6 @@ export interface ChatboxApi {
   // Quiet in Clubs
   getClubState(): Promise<ClubState>;
   onClubState(cb: (s: ClubState) => void): () => void;
-  // Avatar Counters: numbers by counter id, and what the avatar sends
-  getCounts(): Promise<Record<string, number>>;
-  onCounts(cb: (c: Record<string, number>) => void): () => void;
-  resetCount(id: string): Promise<void>;
-  heardParams(): Promise<HeardParam[]>;
 
   // VRChat output-log snapshot
   getVrchatLog(): Promise<{

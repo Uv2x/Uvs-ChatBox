@@ -130,7 +130,7 @@ export class VrchatProcessWatcher extends EventEmitter {
           const ms = Number(String(stdout || '').trim());
           if (!this.running || pids !== this.pids.join()) return resolve();
           if (!(Number.isFinite(ms) && ms > 0)) {
-            // Not known yet: "this session" must not start over on a guess.
+            // Not known yet: the session must not start over on a guess.
             if (tries > 1) setTimeout(() => void this.fetchStartTime(tries - 1), 5000).unref();
             return resolve();
           }

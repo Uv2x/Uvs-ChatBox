@@ -743,7 +743,6 @@ const CLIP_TOKENS = [
   'world',
   'playerCount',
   'instanceType',
-  'counters',
 ];
 
 export function ClipsPanel(props: { settings: AppSettings; onPersist: Persist }) {

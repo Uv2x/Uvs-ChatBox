@@ -377,20 +377,25 @@ test('no encryption available, another PC, damaged files', () => {
   assert.equal(sealText('{"ai":{"apiKey":""}}', vault), '{"ai":{"apiKey":""}}');
 });
 
-test('counters: the window and an import never change the numbers', async () => {
-  const store = await freshStore();
-  const s = store.get();
-  const counting = { ...s, counterValues: { counts: { a: 7 }, session: 5 } };
-  const old = { ...s, counterValues: { counts: { a: 1 }, session: 5 } };
-  assert.equal(rules.fromWindow(old, counting, s.state).counterValues.counts.a, 7);
-  assert.equal(rules.forImport(old, counting, s.state).counterValues.counts.a, 7);
-});
-
 test('old settings get the new features, switched off', async () => {
   const store = await freshStore();
   const s = store.normalize({ modules: [{ id: 'clock', enabled: true, order: 0 }] });
   assert.equal(s.clubQuiet.enabled, false);
   assert.ok(s.clubQuiet.words.includes('club'));
-  assert.equal(s.modules.find((m) => m.id === 'counters').enabled, false);
-  assert.deepEqual(s.avatarCounters, []);
+});
+
+test('Avatar Counters is gone: nothing of it stays in saved settings', async () => {
+  const store = await freshStore();
+  const s = store.normalize({
+    modules: [
+      { id: 'counters', enabled: true, order: 0, template: '{counters}' },
+      { id: 'clock', enabled: true, order: 1, template: '{time}' },
+    ],
+    secondaryCycle: { enabled: true, intervalSec: 7, moduleIds: ['counters', 'clock'] },
+    avatarCounters: [{ id: 'a', text: 'booped {count}x', param: 'Boop', perSession: false }],
+    counterValues: { counts: { a: 7 }, session: 5 },
+  });
+  assert.equal(JSON.stringify(s).toLowerCase().includes('counter'), false);
+  assert.deepEqual(s.secondaryCycle, { enabled: true, intervalSec: 7, moduleIds: ['clock'] });
+  assert.equal(s.modules.find((m) => m.id === 'clock').enabled, true);
 });
