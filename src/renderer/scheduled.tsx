@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { NumberField } from './fields';
 
 interface Scheduled {
   id: string;
@@ -82,13 +83,7 @@ export function ScheduledSendsPanel(props: { flash: (m: string) => void }) {
         />
         <label className="interval">
           in
-          <input
-            type="number"
-            min={1}
-            max={1440}
-            value={delayMin}
-            onChange={(e) => setDelayMin(Math.max(1, Number(e.target.value) || 1))}
-          />
+          <NumberField min={1} max={1440} value={delayMin} onCommit={setDelayMin} />
           min
         </label>
         <button className="btn primary tiny" onClick={() => void add()}>

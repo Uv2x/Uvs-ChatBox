@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import type { AppSettings } from '../shared/types';
 import { whisperCapture } from './whisperCapture';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
+import { NumberField } from './fields';
 
 type Persist = (next: AppSettings) => void;
 
@@ -542,10 +543,9 @@ export function ClipsPanel(props: { settings: AppSettings; onPersist: Persist })
                   />
                   <label className="row tiny">
                     Priority
-                    <input
-                      type="number"
+                    <NumberField
                       value={c.priority}
-                      onChange={(e) => update(c.id, { priority: Number(e.target.value) || 0 })}
+                      onCommit={(priority) => update(c.id, { priority })}
                     />
                   </label>
                   <label className="chk small">

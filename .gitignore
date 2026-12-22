@@ -8,3 +8,4 @@ mobile/android/
 .env*
 *.log
 .DS_Store
+brag-output/

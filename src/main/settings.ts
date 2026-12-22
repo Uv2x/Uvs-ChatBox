@@ -1,6 +1,7 @@
 import { app } from 'electron';
 import { promises as fs } from 'fs';
 import path from 'path';
+import log from 'electron-log';
 import type { AppSettings } from '../shared/types';
 
 const DEFAULTS: AppSettings = {
@@ -411,34 +412,195 @@ export async function isReplaceableSettingsFile(file: string): Promise<boolean> 
   }
 }
 
+/** Automatic backups: at most one per this long, so an afternoon of small
+ *  edits can't push every older one out. */
+const BACKUP_EVERY_MS = 10 * 60_000;
+/** Kept: the newest ones, plus the last one of each recent day. */
+const BACKUPS_KEEP = 20;
+const BACKUP_DAYS_KEEP = 14;
+
+/** What happened when settings.json couldn't be read at startup. */
+export interface SettingsRecovery {
+  /** Backup used instead; null = none was usable, so defaults. */
+  backup: string | null;
+  /** Where the damaged file was kept (null when it couldn't be moved). */
+  damaged: string | null;
+}
+
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const errCode = (e: unknown): string => (e as NodeJS.ErrnoException)?.code ?? '';
+/** Windows answers with these while antivirus or a sync tool has the file. */
+const isBusy = (e: unknown): boolean => ['EPERM', 'EACCES', 'EBUSY'].includes(errCode(e));
+
+/** Local time as YYYYMMDD-HHMMSS, for file names that sort by age. */
+function timeStamp(d = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-` +
+    `${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`
+  );
+}
+
+/** The settings in a file's text. Throws when it isn't a settings file. */
+function parseSettings(raw: string): Partial<AppSettings> {
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('not a settings object');
+  }
+  return parsed as Partial<AppSettings>;
+}
+
+/** Backup names to delete, given all of them. */
+export function staleBackups(names: string[]): string[] {
+  const newestFirst = names
+    .filter((n) => n.startsWith('settings-') && n.endsWith('.json'))
+    .sort()
+    .reverse();
+  const keep = new Set(newestFirst.slice(0, BACKUPS_KEEP));
+  const days = new Set<string>();
+  for (const n of newestFirst) {
+    const day = n.slice('settings-'.length, 'settings-'.length + 8);
+    if (days.has(day)) continue;
+    if (days.size >= BACKUP_DAYS_KEEP) break;
+    days.add(day);
+    keep.add(n);
+  }
+  return newestFirst.filter((n) => !keep.has(n));
+}
+
 export class SettingsStore {
   private file: string;
   private cache: AppSettings = DEFAULTS;
+  /** Unsaved changes, and the write in progress. One write at a time. */
+  private dirty = false;
+  private writing: Promise<void> | null = null;
+  private lastBackupAt = 0;
+  /** What is on disk now (as far as we know). */
+  private onDisk: AppSettings | null = null;
+  /** Set when load() had to repair something; shown to the user once. */
+  recovery: SettingsRecovery | null = null;
 
   constructor() {
     this.file = path.join(app.getPath('userData'), 'settings.json');
   }
 
   async load(): Promise<AppSettings> {
+    this.recovery = null;
+    let raw: string;
     try {
-      const raw = await fs.readFile(this.file, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<AppSettings>;
-      this.cache = dropRemovedFeatures(this.merge(DEFAULTS, parsed));
-    } catch {
-      this.cache = DEFAULTS;
+      raw = await this.readFile();
+    } catch (e) {
+      if (errCode(e) === 'ENOENT') {
+        // First start.
+        this.cache = this.normalize({});
+        return this.cache;
+      }
+      log.error('[settings] settings.json could not be read:', e);
+      return this.recover(null, false);
+    }
+    try {
+      this.cache = this.normalize(parseSettings(raw));
+      this.onDisk = this.cache;
+      return this.cache;
+    } catch (e) {
+      log.error('[settings] settings.json is damaged:', e);
+      // Keep the damaged file: it may still hold something worth saving.
+      const kept = path.join(path.dirname(this.file), `settings.damaged-${timeStamp()}.json`);
+      const moved = await fs.rename(this.file, kept).then(
+        () => true,
+        () => false,
+      );
+      return this.recover(moved ? kept : null, true);
+    }
+  }
+
+  /** Fall back to the newest usable backup, else to defaults. `write` puts
+   *  the result on disk now, so closing the app doesn't lose it again. A file
+   *  that is only locked may be fine, so that one is left alone. */
+  private async recover(damaged: string | null, write: boolean): Promise<AppSettings> {
+    this.recovery = { backup: null, damaged };
+    this.cache = this.normalize({});
+    const names = (await this.listBackups()).map((b) => b.name).sort();
+    for (const name of names.reverse()) {
+      const restored = await this.readBackup(name);
+      if (!restored) continue;
+      this.cache = restored;
+      this.recovery.backup = name;
+      break;
+    }
+    log.warn(`[settings] recovered from ${this.recovery.backup ?? 'defaults'}`);
+    if (write) {
+      await this.save(this.cache).catch((e) => log.error('[settings] save failed:', e));
     }
     return this.cache;
   }
 
-  async save(settings: AppSettings): Promise<void> {
+  private async readFile(): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fs.readFile(this.file, 'utf-8');
+      } catch (e) {
+        if (!isBusy(e) || attempt >= 5) throw e;
+        await wait(100);
+      }
+    }
+  }
+
+  /** Fill in defaults and carry over settings from older versions. Every
+   *  file read from disk goes through this. */
+  normalize(saved: Partial<AppSettings>): AppSettings {
+    return dropRemovedFeatures(this.merge(DEFAULTS, saved));
+  }
+
+  /** Store new settings. Takes effect at once for get(); resolves when they
+   *  are on disk. Calls during a write are combined into the next one. */
+  save(settings: AppSettings): Promise<void> {
     this.cache = settings;
-    await fs.mkdir(path.dirname(this.file), { recursive: true });
-    await fs.writeFile(this.file, JSON.stringify(settings, null, 2), 'utf-8');
-    // Best-effort snapshot for sleep-easy rollback. Failures here never
-    // break a save — backups are convenience-grade.
-    void this.snapshot(settings).catch((e) => {
-      console.warn('[settings] snapshot failed', e);
-    });
+    this.dirty = true;
+    this.writing ??= this.writeAll();
+    return this.writing;
+  }
+
+  /** Resolves when nothing is left to write (used when quitting). */
+  async flushed(): Promise<void> {
+    while (this.writing) await this.writing.catch(() => {});
+  }
+
+  private async writeAll(): Promise<void> {
+    try {
+      await fs.mkdir(path.dirname(this.file), { recursive: true });
+      while (this.dirty) {
+        this.dirty = false;
+        const settings = this.cache;
+        await this.autoBackup(settings);
+        await this.replaceFile(JSON.stringify(settings, null, 2));
+        this.onDisk = settings;
+      }
+    } finally {
+      this.writing = null;
+    }
+  }
+
+  /** Write next to the file, then swap it in: a crash or power cut leaves
+   *  either the old file or the new one, never half of one. */
+  private async replaceFile(json: string): Promise<void> {
+    const tmp = `${this.file}.tmp`;
+    const handle = await fs.open(tmp, 'w');
+    try {
+      await handle.writeFile(json, 'utf-8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(tmp, this.file);
+        return;
+      } catch (e) {
+        if (!isBusy(e) || attempt >= 10) throw e;
+        await wait(50);
+      }
+    }
   }
 
   /** Backup directory path. */
@@ -446,33 +608,36 @@ export class SettingsStore {
     return path.join(path.dirname(this.file), 'backups');
   }
 
-  /** Write a timestamped copy of `settings` next to the live file. Keeps
-   *  the newest N around (default 20) and prunes older. Safe to call from
-   *  any save; throwing here doesn't abort the parent save. */
-  private async snapshot(settings: AppSettings, keep = 20): Promise<void> {
-    const dir = this.backupsDir();
-    await fs.mkdir(dir, { recursive: true });
-    const now = new Date();
-    const stamp =
-      `${now.getFullYear()}` +
-      `${String(now.getMonth() + 1).padStart(2, '0')}` +
-      `${String(now.getDate()).padStart(2, '0')}-` +
-      `${String(now.getHours()).padStart(2, '0')}` +
-      `${String(now.getMinutes()).padStart(2, '0')}` +
-      `${String(now.getSeconds()).padStart(2, '0')}`;
-    const out = path.join(dir, `settings-${stamp}.json`);
-    await fs.writeFile(out, JSON.stringify(settings, null, 2), 'utf-8');
-    // Prune older snapshots.
-    const entries = (await fs.readdir(dir))
-      .filter((n) => n.startsWith('settings-') && n.endsWith('.json'))
-      .sort()
-      .reverse(); // newest first by filename (timestamp lex-sorted)
-    for (const stale of entries.slice(keep)) {
-      try {
-        await fs.unlink(path.join(dir, stale));
-      } catch {
-        /* ignore */
+  /** Before a save: keep the settings as they were, unless one was kept
+   *  recently or only the live state (last message, pins) changed. */
+  private async autoBackup(next: AppSettings): Promise<void> {
+    if (Date.now() - this.lastBackupAt < BACKUP_EVERY_MS) return;
+    const settingsOnly = (s: AppSettings) => JSON.stringify({ ...s, state: null });
+    if (this.onDisk && settingsOnly(this.onDisk) === settingsOnly(next)) return;
+    await this.backupFile();
+  }
+
+  /** Keep a copy of the current settings now (before a reset, an import or
+   *  a restore replaces them). */
+  async backupNow(): Promise<void> {
+    await this.flushed();
+    await this.backupFile();
+  }
+
+  /** Copy settings.json into the backups folder and drop old ones. Never
+   *  throws: a failed backup must not block a save. */
+  private async backupFile(): Promise<void> {
+    try {
+      const raw = await fs.readFile(this.file, 'utf-8');
+      const dir = this.backupsDir();
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, `settings-${timeStamp()}.json`), raw, 'utf-8');
+      this.lastBackupAt = Date.now();
+      for (const stale of staleBackups(await fs.readdir(dir))) {
+        await fs.unlink(path.join(dir, stale)).catch(() => {});
       }
+    } catch (e) {
+      if (errCode(e) !== 'ENOENT') log.warn('[settings] backup failed:', e);
     }
   }
 
@@ -502,11 +667,10 @@ export class SettingsStore {
    *  Returns the parsed AppSettings; caller is expected to then call save()
    *  to make it active. */
   async readBackup(name: string): Promise<AppSettings | null> {
-    if (!name.startsWith('settings-') || !name.endsWith('.json')) return null;
+    if (!/^settings-[\w-]+\.json$/.test(name)) return null;
     try {
       const raw = await fs.readFile(path.join(this.backupsDir(), name), 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<AppSettings>;
-      return this.merge(DEFAULTS, parsed);
+      return this.normalize(parseSettings(raw));
     } catch {
       return null;
     }
@@ -516,13 +680,11 @@ export class SettingsStore {
     return this.cache;
   }
 
-  /** Wipe settings.json back to factory defaults. Returns the fresh settings
-   *  so the caller can re-init the engine + push them to the renderer. Uses
-   *  merge() to produce a deep copy so the shared DEFAULTS object is never
-   *  mutated by later edits. A snapshot of the pre-reset file is kept via the
-   *  normal save() backup path, so this stays recoverable. */
+  /** Wipe settings.json back to factory defaults. The settings from before
+   *  are kept as a backup, so this stays recoverable. */
   async reset(): Promise<AppSettings> {
-    const fresh = this.merge(DEFAULTS, {});
+    await this.backupNow();
+    const fresh = this.normalize({});
     await this.save(fresh);
     return fresh;
   }

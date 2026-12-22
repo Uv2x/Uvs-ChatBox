@@ -19,6 +19,7 @@ import { existsSync } from 'fs';
 import path from 'path';
 import log from 'electron-log';
 import type { QuestAdbState as QuestBatteryResult } from '../shared/types';
+import { isNetworkPath } from '../shared/settingsRules';
 
 const NONE: QuestBatteryResult = {
   available: false,
@@ -111,7 +112,7 @@ export class AdbBatteryProbe {
       ),
     ].filter(Boolean);
     for (const c of candidates) {
-      if (c && existsSync(c)) {
+      if (c && !isNetworkPath(c) && existsSync(c)) {
         this.adbPath = c;
         return c;
       }

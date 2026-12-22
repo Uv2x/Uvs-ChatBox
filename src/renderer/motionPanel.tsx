@@ -12,6 +12,7 @@ import type {
   MotionSoundsConfig,
 } from '../shared/types';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
+import { NumberField } from './fields';
 import {
   MOTION_DEFAULT,
   cablePartner,
@@ -518,16 +519,13 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
         <FeatSection title="Running">
           <label className="inline-num">
             Count as running from
-            <input
-              type="number"
+            <NumberField
               min={1}
               max={20}
               step={0.5}
+              decimals
               value={cfg.runSpeed}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 1 && v <= 20) save({ runSpeed: v });
-              }}
+              onCommit={(runSpeed) => save({ runSpeed })}
             />
             m/s
           </label>

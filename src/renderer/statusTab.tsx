@@ -9,6 +9,7 @@ import type { AppSettings, AppState, PinnedItem } from '../shared/types';
 import { Repeat } from 'lucide-react';
 import { ScheduledStatusPanel } from './vrcoscPanels2';
 import { Check } from './featureLayout';
+import { NumberField } from './fields';
 
 export function StatusTab(props: {
   settings: AppSettings;
@@ -62,20 +63,13 @@ export function StatusTab(props: {
   const inCycle = state?.pinnedItems ?? [];
 
   const keepAliveInput = (
-    <input
-      type="number"
-      min={4}
+    <NumberField
+      min={8} // the app never re-sends faster than this
       max={60}
       aria-label="Re-send every (seconds)"
       value={settings.refreshLoop.intervalSec}
-      onChange={(e) =>
-        onPersist({
-          ...settings,
-          refreshLoop: {
-            ...settings.refreshLoop,
-            intervalSec: Math.max(4, Number(e.target.value)),
-          },
-        })
+      onCommit={(intervalSec) =>
+        onPersist({ ...settings, refreshLoop: { ...settings.refreshLoop, intervalSec } })
       }
     />
   );
@@ -310,17 +304,11 @@ export function StatusTab(props: {
               <span className="grow" />
               <label className="inline-num">
                 Cycle every
-                <input
-                  type="number"
+                <NumberField
                   min={2}
                   max={60}
                   value={settings.pinRotateSec ?? 5}
-                  onChange={(e) =>
-                    onPersist({
-                      ...settings,
-                      pinRotateSec: Math.max(2, Math.min(60, Number(e.target.value) || 5)),
-                    })
-                  }
+                  onCommit={(pinRotateSec) => onPersist({ ...settings, pinRotateSec })}
                 />
                 s
               </label>

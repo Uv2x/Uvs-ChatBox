@@ -6,6 +6,7 @@ import type { AppSettings, QuestAdbState } from '../shared/types';
 import { Clock, Plus } from 'lucide-react';
 import { TokenToggles } from './tokenToggles';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
+import { NumberField } from './fields';
 
 type Persist = (next: AppSettings) => void;
 
@@ -73,15 +74,12 @@ export function VrNotifyPanel(props: { settings: AppSettings; onPersist: Persist
             label="When a VR device battery is low"
           />
           <Field label="Low-battery threshold (%)" className="narrow">
-            <input
-              type="number"
+            <NumberField
               min={5}
               max={95}
               disabled={!cfg.enabled || !cfg.onLowBattery}
               value={cfg.lowBatteryPct}
-              onChange={(e) =>
-                save({ lowBatteryPct: Math.max(5, Math.min(95, Number(e.target.value) || 20)) })
-              }
+              onCommit={(lowBatteryPct) => save({ lowBatteryPct })}
             />
           </Field>
         </FeatSection>

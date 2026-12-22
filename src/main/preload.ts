@@ -49,6 +49,8 @@ const api = {
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke(IPC.GET_SETTINGS),
   saveSettings: (s: AppSettings): Promise<boolean> => ipcRenderer.invoke(IPC.SAVE_SETTINGS, s),
   resetSettings: (): Promise<AppSettings> => ipcRenderer.invoke(IPC.RESET_SETTINGS),
+  /** Settings the main process changed itself (profile, import, restore). */
+  onSettingsUpdate: (cb: (s: AppSettings) => void): (() => void) => sub(IPC.SETTINGS_UPDATE, cb),
   sendMessage: (text: string): Promise<boolean> => ipcRenderer.invoke(IPC.SEND_MESSAGE, text),
   setTyping: (typing: boolean): Promise<boolean> => ipcRenderer.invoke(IPC.SET_TYPING, typing),
   clearChatbox: (): Promise<boolean> => ipcRenderer.invoke(IPC.CLEAR_CHATBOX),

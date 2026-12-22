@@ -30,6 +30,7 @@ import { promises as fsp, existsSync } from 'fs';
 import path from 'path';
 import { EventEmitter } from 'events';
 import log from 'electron-log';
+import { isNetworkPath } from '../shared/settingsRules';
 
 export interface WhisperConfig {
   /** Optional override; empty = auto-detect. */
@@ -262,7 +263,7 @@ export class WhisperRecognizer extends EventEmitter {
   /** Resolve whisper.cpp binary. Order: explicit > userData/whisper/bin > PATH. */
   private resolveBin(): string {
     const want = (this.cfg.binPath || '').trim();
-    if (want && existsSync(want)) return want;
+    if (want && !isNetworkPath(want) && existsSync(want)) return want;
     const candidates = [
       path.join(app.getPath('userData'), 'whisper', 'bin', 'whisper-cli.exe'),
       path.join(app.getPath('userData'), 'whisper', 'bin', 'main.exe'),

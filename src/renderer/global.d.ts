@@ -43,6 +43,7 @@ export interface ChatboxApi {
   getSettings(): Promise<AppSettings>;
   saveSettings(s: AppSettings): Promise<boolean>;
   resetSettings(): Promise<AppSettings>;
+  onSettingsUpdate(cb: (s: AppSettings) => void): () => void;
   sendMessage(text: string): Promise<boolean>;
   setTyping(typing: boolean): Promise<boolean>;
   clearChatbox(): Promise<boolean>;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppSettings, AfkState } from '../shared/types';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
+import { NumberField } from './fields';
 
 /** Smart AFK feature panel. Wires the AFK module's threshold/label config
  *  AND surfaces the auto-responder toggle (which used to be buried under
@@ -66,15 +67,12 @@ export function AfkPanel(props: { settings: AppSettings; onPersist: (s: AppSetti
         <FeatSection title="Detection">
           <div className="fld-row">
             <Field label="Idle after (sec)" className="narrow">
-              <input
-                type="number"
+              <NumberField
                 min={10}
+                max={86_400}
                 value={settings.afk.thresholdSec}
-                onChange={(e) =>
-                  onPersist({
-                    ...settings,
-                    afk: { ...settings.afk, thresholdSec: Number(e.target.value) },
-                  })
+                onCommit={(thresholdSec) =>
+                  onPersist({ ...settings, afk: { ...settings.afk, thresholdSec } })
                 }
               />
             </Field>

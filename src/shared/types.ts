@@ -595,6 +595,8 @@ export interface LivePayload {
 export const IPC = {
   GET_SETTINGS: 'settings:get',
   SAVE_SETTINGS: 'settings:save',
+  /** Main changed settings itself (profile, import, restore): pushed whole. */
+  SETTINGS_UPDATE: 'settings:update',
   SEND_MESSAGE: 'osc:send',
   SET_TYPING: 'osc:typing',
   CLEAR_CHATBOX: 'osc:clear',

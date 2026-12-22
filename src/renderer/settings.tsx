@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { AppSettings, UiModes, UpdateStatus } from '../shared/types';
+import { NumberField } from './fields';
 import { orderedFeatures } from './featureList';
 import { FeatureIcon } from './icons';
 
@@ -166,7 +167,7 @@ export function SettingsPanel(props: {
   };
   const importNow = async () => {
     const res = await window.chatbox.importSettings();
-    if (res.ok) flash(`Imported ${res.path} — restart recommended`);
+    if (res.ok) flash(`✓ Imported ${res.path}`);
     else if (res.reason !== 'cancelled') flash(`Import failed: ${res.reason}`);
   };
   const resetAll = async () => {
@@ -469,13 +470,11 @@ export function SettingsPanel(props: {
           <h3 className="ctl-h">Update Speed</h3>
           <label className="set-num-row">
             <span>Update the chatbox every</span>
-            <input
-              type="number"
+            <NumberField
               min={1}
+              max={3600}
               value={settings.updateIntervalSec}
-              onChange={(e) =>
-                onPersist({ ...settings, updateIntervalSec: Number(e.target.value) })
-              }
+              onCommit={(updateIntervalSec) => onPersist({ ...settings, updateIntervalSec })}
             />
             <span>seconds</span>
           </label>
@@ -512,19 +511,15 @@ export function SettingsPanel(props: {
               <div className="row mt">
                 <label className="interval">
                   Cycle every
-                  <input
-                    type="number"
+                  <NumberField
                     min={2}
                     max={60}
                     className="mini-input tiny-num"
                     value={settings.secondaryCycle?.intervalSec ?? 4}
-                    onChange={(e) =>
+                    onCommit={(intervalSec) =>
                       onPersist({
                         ...settings,
-                        secondaryCycle: {
-                          ...settings.secondaryCycle!,
-                          intervalSec: Math.max(2, Number(e.target.value) || 4),
-                        },
+                        secondaryCycle: { ...settings.secondaryCycle!, intervalSec },
                       })
                     }
                   />
@@ -715,32 +710,31 @@ export function SettingsPanel(props: {
           <div className="set-num-row">
             <label>
               Global rate (msg/s)
-              <input
-                type="number"
+              <NumberField
                 min={1}
                 max={10}
                 value={settings.safety.globalRatePerSec}
-                onChange={(e) => setSafety({ globalRatePerSec: Number(e.target.value) })}
+                onCommit={(globalRatePerSec) => setSafety({ globalRatePerSec })}
               />
             </label>
             <label>
               Cooldown (ms)
-              <input
-                type="number"
+              <NumberField
                 min={0}
+                max={600_000}
                 step={100}
                 value={settings.safety.defaultCooldownMs}
-                onChange={(e) => setSafety({ defaultCooldownMs: Number(e.target.value) })}
+                onCommit={(defaultCooldownMs) => setSafety({ defaultCooldownMs })}
               />
             </label>
             <label>
               Dedupe window (ms)
-              <input
-                type="number"
+              <NumberField
                 min={0}
+                max={600_000}
                 step={100}
                 value={settings.safety.dedupeWindowMs}
-                onChange={(e) => setSafety({ dedupeWindowMs: Number(e.target.value) })}
+                onCommit={(dedupeWindowMs) => setSafety({ dedupeWindowMs })}
               />
             </label>
           </div>
@@ -929,8 +923,8 @@ export function SettingsPanel(props: {
               <section className="set-card">
                 <p className="set-eyebrow">Backup</p>
                 <p className="set-hint">
-                  Save your settings, presets and schedules to a file, or bring them back on another
-                  PC. Import replaces everything, so export first.
+                  Save your settings and presets to a file (without your API key), or bring them
+                  back on another PC. Import replaces your current ones, which are backed up first.
                 </p>
                 {backupButtons}
               </section>
@@ -955,15 +949,14 @@ export function SettingsPanel(props: {
 
             <h3 className="ctl-h">Settings Backup</h3>
             <p className="set-hint">
-              Export saves your current configuration as a JSON file. Import replaces all settings
-              with the contents of a JSON file — make sure to back up first.
+              Export saves your current configuration as a JSON file, without your API key. Import
+              replaces your settings with the ones in a JSON file (yours are backed up first).
             </p>
             {backupButtons}
 
-            {/* Auto-snapshots. Every save writes a timestamped JSON to
-            %APPDATA%\osc-chatbox\backups\. Latest 20 are kept; older ones
-            are pruned. Pick one and click Restore to roll back without
-            having to re-import a manual export. */}
+            {/* Automatic backups in %APPDATA%\osc-chatbox\backups\ (which ones
+            are kept: see staleBackups). Pick one and click Restore to roll
+            back without having to re-import a manual export. */}
             <BackupsList settings={settings} flash={flash} />
 
             {/* Danger zone — factory reset. Wipes settings.json to defaults and
@@ -976,10 +969,9 @@ export function SettingsPanel(props: {
   );
 }
 
-/** Auto-backup snapshot list. Polls main once on mount; user picks a row
- *  and clicks Restore to roll back. We do NOT trigger an automatic UI
- *  refresh after restore — the user should restart-or-reload to be sure
- *  every subsystem reads the new values (some run on long timers). */
+/** Auto-backup list. Polls main once on mount; user picks a row and clicks
+ *  Restore to roll back. Main applies it and sends the window the restored
+ *  settings; the settings from before are backed up first. */
 function BackupsList(props: { settings: AppSettings; flash: (m: string) => void }) {
   const { flash } = props;
   const [items, setItems] = useState<{ name: string; mtime: number; size: number }[]>([]);
@@ -995,7 +987,7 @@ function BackupsList(props: { settings: AppSettings; flash: (m: string) => void 
     setBusy(true);
     try {
       const ok = await window.chatbox.restoreBackup(name);
-      flash(ok ? '✓ Settings restored — reload the app to apply everywhere.' : 'Restore failed');
+      flash(ok ? '✓ Settings restored' : 'Restore failed');
     } finally {
       setBusy(false);
       refresh();
@@ -1006,14 +998,16 @@ function BackupsList(props: { settings: AppSettings; flash: (m: string) => void 
     <div className="bk-list mt">
       <div className="row between">
         <p className="set-hint" style={{ margin: 0 }}>
-          Auto-snapshots taken on every save. Latest {items.length} kept.
+          Automatic backups, at most one every 10 minutes and before an import, restore or reset.
         </p>
         <button className="btn ghost tiny" onClick={refresh}>
           ↻ Refresh
         </button>
       </div>
       {items.length === 0 && (
-        <p className="small muted">No snapshots yet — save the settings once to create one.</p>
+        <p className="small muted">
+          No backups yet. The first one is made when you change a setting.
+        </p>
       )}
       <ul className="bk-rows">
         {items.slice(0, 12).map((it) => (

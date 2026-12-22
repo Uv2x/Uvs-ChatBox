@@ -73,7 +73,7 @@ export function ControlPanel(props: {
 
   const switchProfile = async (id: string) => {
     await window.chatbox.switchProfile(id);
-    flash('Profile switched');
+    flash(`Switched to ${settings.profiles.find((p) => p.id === id)?.name ?? 'profile'}`);
   };
   const undo = async () => {
     await window.chatbox.undoLast();

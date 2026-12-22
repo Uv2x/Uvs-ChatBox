@@ -26,6 +26,7 @@ import { BatteryCollector } from './battery';
 import { MediaCollector } from './media';
 import { AfkDetector } from './afk';
 import { SettingsStore, isReplaceableSettingsFile } from './settings';
+import { forExport, forImport, fromWindow, withProfile } from '../shared/settingsRules';
 import {
   clipTokens,
   formatChatbox,
@@ -334,6 +335,8 @@ let tray: Tray | null = null;
  *  File→Quit). The window's 'close' handler checks this to decide between
  *  hide-to-tray vs actually-quit behavior. */
 let isQuitting = false;
+/** Quitting waits once for settings.json to be written. */
+let settingsWritten = false;
 
 // Cached latest readings refreshed by the live loop / event sources.
 let lastAudio: AudioStatus = { muted: false, deafened: false, changedAt: 0 };
@@ -354,6 +357,30 @@ let liveLyricsOn = false;
 // hit a Vite server that isn't running (the cause of the blank dark window).
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
 const isDev = !!devServerUrl;
+
+// One copy at a time. A second one (starting it again while it sits in the
+// tray) would send to the chatbox alongside the first and overwrite its
+// settings, so it only brings the first one's window up and leaves.
+const isFirstCopy = app.requestSingleInstanceLock();
+if (isFirstCopy) {
+  app.on('second-instance', () => {
+    if (app.isReady()) showWindow();
+  });
+} else {
+  log.info('[startup] already running: showing that window instead');
+  app.quit();
+}
+
+/** Bring the window up, wherever it is: closed, in the tray, minimized. */
+function showWindow(): void {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
 
 function createWindow(): void {
   const s = store.get();
@@ -459,13 +486,7 @@ function ensureTray(): void {
   rebuildTrayMenu();
   // Single-click on the icon shows / focuses the main window. Standard
   // Windows tray convention.
-  tray.on('click', () => {
-    if (!win || win.isDestroyed()) createWindow();
-    else {
-      win.show();
-      win.focus();
-    }
-  });
+  tray.on('click', showWindow);
 }
 
 /** Rebuild the tray context menu — call after relevant state changes (live
@@ -475,13 +496,7 @@ function rebuildTrayMenu(): void {
   const menu = Menu.buildFromTemplate([
     {
       label: "Show Uv's Chat Box",
-      click: () => {
-        if (!win || win.isDestroyed()) createWindow();
-        else {
-          win.show();
-          win.focus();
-        }
-      },
+      click: showWindow,
     },
     { type: 'separator' },
     {
@@ -1451,44 +1466,66 @@ function safeHandle<S extends ZodSchema | null, TOut>(
   });
 }
 
+/** Bring every service in line with `settings`. The one place for this: a
+ *  save, a reset, an import and a restore all go through here. */
+function applySettings(settings: AppSettings): void {
+  osc.configure(settings.osc);
+  osc.setChatboxFont((settings.chatboxFont ?? 'plain') as FontStyle);
+  osc.setChatboxMarkdown(!!settings.chatboxMarkdown);
+  osc.setExternalChatbox(!!settings.externalChatbox);
+  safety?.update(settings.safety);
+  registerHotkeys();
+  startRefreshLoop();
+  autoResponder?.reconfigure();
+  applyWindowModes(settings);
+  liveSettingsChanged(settings);
+  // Start/stop the VRChat output-log tailer based on the current setting.
+  if (vrchatLogNeeded(settings)) vrchatLog.start();
+  else vrchatLog.stop();
+  // VRCOSC-ported: AFK source preference is updated live so toggling
+  // 'auto'/'vrchat'/'idle' in settings takes effect on the next tick.
+  afkDet.setSource(settings.afk?.source);
+  // Standalone-Quest awareness: a remote target means PC idle ≠ AFK.
+  afkDet.setRemoteTarget(isRemoteHost(settings.osc.ip));
+  reconfigureVrchatWatch(settings);
+  reconfigureOverlay(settings);
+  motion.setEnabled(settings.motionSounds?.enabled === true);
+  musicCapture.setEnabled(settings.micMusic?.enabled === true);
+  reconfigureDiscord(settings);
+  pushOverlayState();
+}
+
+/** Main changed the settings itself: give the window the new ones, or its
+ *  next save would put the old ones back. */
+function pushSettings(): void {
+  win?.webContents.send(IPC.SETTINGS_UPDATE, store.get());
+}
+
+/** Replace all settings with ones from a file (import, backup). Pins and the
+ *  current status keep running as they are. */
+async function replaceSettings(next: AppSettings): Promise<void> {
+  await store.backupNow();
+  await store.save(next);
+  applySettings(next);
+  pushSettings();
+}
+
 function registerIpc(): void {
-  safeHandle(IPC.GET_SETTINGS, null, () => store.load());
+  safeHandle(IPC.GET_SETTINGS, null, () => store.get());
 
   safeHandle(IPC.SAVE_SETTINGS, AppSettingsSchema, async (validated) => {
     // Validation guarantees the keys we touch are well-typed; we still cast
     // because AppSettings has many user-defined extension fields not in the
     // schema. Persisting the original object keeps those keys intact.
-    const settings = validated as unknown as AppSettings;
-    // Capture the LIVE engine runtime state into settings.state before saving.
-    // The renderer's copy of `state` is a stale boot snapshot, so without this
-    // the pinned statuses / messages (engine.pinnedItems) — i.e. "the status I
-    // saved" — would never make it to disk and would vanish on restart.
-    settings.state = engine.getState();
+    // The window's copy of what main owns (pins, scheduled messages, the
+    // active profile) can be old, so those keep their current values.
+    const settings = fromWindow(
+      validated as unknown as AppSettings,
+      store.get(),
+      engine.getState(),
+    );
     await store.save(settings);
-    osc.configure(settings.osc);
-    osc.setChatboxFont((settings.chatboxFont ?? 'plain') as FontStyle);
-    osc.setChatboxMarkdown(!!settings.chatboxMarkdown);
-    osc.setExternalChatbox(!!settings.externalChatbox);
-    safety?.update(settings.safety);
-    registerHotkeys();
-    startRefreshLoop();
-    autoResponder?.reconfigure();
-    applyWindowModes(settings);
-    liveSettingsChanged(settings);
-    // Start/stop the VRChat output-log tailer based on the current setting.
-    if (vrchatLogNeeded(settings)) vrchatLog.start();
-    else vrchatLog.stop();
-    // VRCOSC-ported: AFK source preference is updated live so toggling
-    // 'auto'/'vrchat'/'idle' in settings takes effect on the next tick.
-    afkDet.setSource(settings.afk?.source);
-    // Standalone-Quest awareness: a remote target means PC idle ≠ AFK.
-    afkDet.setRemoteTarget(isRemoteHost(settings.osc.ip));
-    reconfigureVrchatWatch(settings);
-    reconfigureOverlay(settings);
-    motion.setEnabled(settings.motionSounds?.enabled === true);
-    musicCapture.setEnabled(settings.micMusic?.enabled === true);
-    reconfigureDiscord(settings);
-    pushOverlayState();
+    applySettings(settings);
     return true;
   });
 
@@ -1503,24 +1540,7 @@ function registerIpc(): void {
     stopLive();
     const fresh = await store.reset();
     engine.reset(fresh.state);
-    osc.configure(fresh.osc);
-    osc.setChatboxFont((fresh.chatboxFont ?? 'plain') as FontStyle);
-    osc.setChatboxMarkdown(!!fresh.chatboxMarkdown);
-    osc.setExternalChatbox(!!fresh.externalChatbox);
-    safety?.update(fresh.safety);
-    registerHotkeys();
-    startRefreshLoop();
-    autoResponder?.reconfigure();
-    applyWindowModes(fresh);
-    if (vrchatLogNeeded(fresh)) vrchatLog.start();
-    else vrchatLog.stop();
-    afkDet.setSource(fresh.afk?.source);
-    afkDet.setRemoteTarget(isRemoteHost(fresh.osc.ip));
-    reconfigureVrchatWatch(fresh);
-    reconfigureOverlay(fresh);
-    motion.setEnabled(fresh.motionSounds?.enabled === true);
-    musicCapture.setEnabled(fresh.micMusic?.enabled === true);
-    reconfigureDiscord(fresh);
+    applySettings(fresh);
     return fresh;
   });
 
@@ -1708,7 +1728,7 @@ function registerIpc(): void {
       };
     }
     try {
-      await fsp.writeFile(filePath, JSON.stringify(store.get(), null, 2), 'utf-8');
+      await fsp.writeFile(filePath, JSON.stringify(forExport(store.get()), null, 2), 'utf-8');
       log.info(`[settings] exported to ${filePath}`);
       return { ok: true, path: filePath };
     } catch (e) {
@@ -1717,11 +1737,9 @@ function registerIpc(): void {
     }
   });
 
-  // Load a JSON file and replace current settings with its contents. We
-  // validate against AppSettingsSchema (permissive .passthrough) so a
-  // malformed file is rejected cleanly instead of corrupting in-memory
-  // state. After import we re-fire the same reconfigure calls that the
-  // SAVE_SETTINGS handler does, so all running services pick up the change.
+  // Load a JSON file and replace current settings with its contents. A file
+  // that isn't a settings export is rejected; one from an older version gets
+  // the same upgrade as settings.json. See forImport for what it can't change.
   safeHandle(IPC.IMPORT_SETTINGS, null, async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win ?? undefined!, {
       title: 'Import settings',
@@ -1739,21 +1757,8 @@ function registerIpc(): void {
           reason: `Invalid settings file: ${validated.error.issues[0]?.message ?? 'schema error'}`,
         };
       }
-      const next = validated.data as unknown as AppSettings;
-      await store.save(next);
-      // Apply the same downstream effects as the SAVE_SETTINGS handler.
-      osc.configure(next.osc);
-      safety?.update(next.safety);
-      registerHotkeys();
-      startRefreshLoop();
-      autoResponder?.reconfigure();
-      applyWindowModes(next);
-      if (liveTimer) startLive(next);
-      reconfigureVrchatWatch(next);
-      reconfigureOverlay(next);
-      motion.setEnabled(next.motionSounds?.enabled === true);
-      musicCapture.setEnabled(next.micMusic?.enabled === true);
-      reconfigureDiscord(next);
+      const imported = store.normalize(validated.data as unknown as AppSettings);
+      await replaceSettings(forImport(imported, store.get(), engine.getState()));
       log.info(`[settings] imported from ${filePaths[0]}`);
       return { ok: true, path: filePaths[0] };
     } catch (e) {
@@ -1981,10 +1986,12 @@ function registerIpc(): void {
     if (typeof name !== 'string') return false;
     const restored = await store.readBackup(name);
     if (!restored) return false;
-    await store.save(restored);
-    // Push the restored settings to the renderer the same way a normal
-    // save would — without restarting the app.
-    win?.webContents.send(IPC.STATE_UPDATE, engine.getState());
+    // Messages queued since the backup stay; ones it still lists were sent.
+    await replaceSettings({
+      ...restored,
+      state: engine.getState(),
+      scheduled: store.get().scheduled,
+    });
     return true;
   });
 
@@ -2037,23 +2044,15 @@ function registerIpc(): void {
 
 // ---- Profiles (spec §2/§5): switching swaps endpoint + default status ----
 function applyProfile(profileId: string): void {
-  const s = store.get();
-  const profile = s.profiles.find((p) => p.id === profileId);
-  if (!profile) return;
-  const next: AppSettings = {
-    ...s,
-    activeProfileId: profileId,
-    osc: {
-      ...s.osc,
-      ip: profile.osc.ip,
-      port: profile.osc.port,
-      listenPort: profile.osc.listenPort,
-    },
-  };
-  void store.save(next);
+  const next = withProfile(store.get(), profileId);
+  if (!next) return;
+  void store.save(next).catch((e) => log.error('[settings] save failed:', e));
   osc.configure(next.osc);
+  afkDet.setRemoteTarget(isRemoteHost(next.osc.ip));
+  pushSettings();
   // Apply the profile's default status.
-  void engine.run({ kind: 'setStatus', statusId: profile.defaultStatusId });
+  const profile = next.profiles.find((p) => p.id === profileId);
+  if (profile) void engine.run({ kind: 'setStatus', statusId: profile.defaultStatusId });
   win?.webContents.send(IPC.STATE_UPDATE, engine.getState());
 }
 
@@ -2360,8 +2359,7 @@ function wireEventSources(): void {
     if (stateSaveTimer) clearTimeout(stateSaveTimer);
     stateSaveTimer = setTimeout(() => {
       stateSaveTimer = null;
-      const cur = store.get();
-      void store.save({ ...cur, state: engine.getState() });
+      saveState();
     }, 1500);
   });
   engine.on('history', () => {
@@ -2395,7 +2393,34 @@ function wireEventSources(): void {
   });
 }
 
+/** Write the pins and last message down (they change without a save). */
+function saveState(): void {
+  store
+    .save({ ...store.get(), state: engine.getState() })
+    .catch((e) => log.error('[settings] save failed:', e));
+}
+
+/** settings.json was damaged at startup: say what happened to it. */
+function tellAboutRecovery(): void {
+  const r = store.recovery;
+  if (!r) return;
+  const options = {
+    type: 'warning' as const,
+    title: "Uv's Chat Box",
+    message: r.backup
+      ? 'Your settings file was damaged, so the latest backup was restored.'
+      : "Your settings file was damaged and there was no backup, so you're starting with the defaults.",
+    detail:
+      (r.backup ? 'Changes made since that backup may be missing.' : '') +
+      (r.damaged ? `\n\nThe damaged file was kept here:\n${r.damaged}` : ''),
+    buttons: ['OK'],
+  };
+  const shown = win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options);
+  shown.catch((e) => log.warn('[settings] recovery message failed:', e));
+}
+
 app.whenReady().then(async () => {
+  if (!isFirstCopy) return;
   // Grant microphone access by default. Without this, Chromium silently
   // denies getUserMedia() in Electron — even when Windows-level mic privacy
   // settings allow apps. The Ambient Reactive UI's voice glow relies on
@@ -2488,6 +2513,7 @@ app.whenReady().then(async () => {
   osc.setExternalChatbox(!!settings.externalChatbox);
   setConn({ health: 'connected', lastOkAt: Date.now() });
   createWindow();
+  tellAboutRecovery();
   ensureTray();
   startTelemetryStream();
 
@@ -2649,8 +2675,19 @@ app.on('window-all-closed', () => {
 });
 
 // Make sure the tray icon goes away when the app really quits.
-app.on('before-quit', () => {
+app.on('before-quit', (e) => {
   isQuitting = true;
+  // Finish writing settings first (a pin or change from the last second).
+  if (!isFirstCopy || !engine || settingsWritten) return;
+  e.preventDefault();
+  settingsWritten = true;
+  if (stateSaveTimer) {
+    clearTimeout(stateSaveTimer);
+    stateSaveTimer = null;
+    saveState();
+  }
+  const giveUp = new Promise((r) => setTimeout(r, 3000));
+  void Promise.race([store.flushed(), giveUp]).then(() => app.quit());
 });
 app.on('quit', () => {
   if (tray && !tray.isDestroyed()) tray.destroy();

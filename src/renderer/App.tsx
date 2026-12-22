@@ -50,6 +50,7 @@ import { WeatherPanel, VoiceCommandsPanel, ClipsPanel, WhisperPanel } from './vr
 import { StatusTab } from './statusTab';
 import { HealthPanel } from './healthPanel';
 import { UpdateBanner } from './updateBanner';
+import { NumberField, RequiredText } from './fields';
 import { BatteryPanel, VrNotifyPanel, VrOverlayPanel, DiscordPanel } from './vrcoscPanels2';
 import { FriendAlertsPanel, SessionRecapPanel } from './socialPanels';
 import { MotionSoundsPanel } from './motionPanel';
@@ -350,19 +351,40 @@ export function App() {
       if (p.instance) setInstance(p.instance);
       if (p.telemetry) setTelemetry(p.telemetry);
     });
+    // Main changed settings itself (profile switch, import, restore).
+    const offSettings = window.chatbox.onSettingsUpdate(setSettings);
     return () => {
       cancelled = true;
       off();
+      offSettings();
       if (typingTimer.current !== null) window.clearTimeout(typingTimer.current);
       if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
       if (lastSentTimer.current !== null) window.clearTimeout(lastSentTimer.current);
     };
   }, []);
 
-  const persist = useCallback(async (next: AppSettings) => {
-    setSettings(next);
-    await window.chatbox.saveSettings(next);
+  // Stable identity so child components that depend on `flash` (e.g.
+  // ControlPanel's effect) don't re-subscribe on every parent render.
+  const flash = useCallback((msg: string) => {
+    setStatus(msg);
+    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => {
+      setStatus('Ready');
+      flashTimer.current = null;
+    }, 2500);
   }, []);
+
+  const persist = useCallback(
+    async (next: AppSettings) => {
+      setSettings(next);
+      try {
+        await window.chatbox.saveSettings(next);
+      } catch {
+        flash("⚠ That change couldn't be saved");
+      }
+    },
+    [flash],
+  );
 
   // Movement sounds play app-wide (any tab, or hidden in the tray).
   // The mic mix (Movement Sounds' mic route and Music through my mic share
@@ -380,24 +402,13 @@ export function App() {
     setSaving(true);
     try {
       await window.chatbox.saveSettings(settings);
-      setStatus('✓ Settings saved');
+      flash('✓ Settings saved');
+    } catch {
+      flash("⚠ Settings couldn't be saved");
     } finally {
       setSaving(false);
-      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
-      flashTimer.current = window.setTimeout(() => setStatus('Ready'), 2500);
     }
-  }, [settings]);
-
-  // Stable identity so child components that depend on `flash` (e.g.
-  // ControlPanel's effect) don't re-subscribe on every parent render.
-  const flash = useCallback((msg: string) => {
-    setStatus(msg);
-    if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
-    flashTimer.current = window.setTimeout(() => {
-      setStatus('Ready');
-      flashTimer.current = null;
-    }, 2500);
-  }, []);
+  }, [settings, flash]);
 
   // Pause-all flag for the Pause button in the Maison hero.
   const [paused, flipPaused] = usePaused();
@@ -1484,6 +1495,7 @@ export function App() {
                             <Field label="Fills the {custom} token">
                               <input
                                 placeholder="Your custom text"
+                                maxLength={4096}
                                 value={settings.customText}
                                 onChange={(e) =>
                                   persist({ ...settings, customText: e.target.value })
@@ -1631,12 +1643,12 @@ export function App() {
                             </div>
                             <label className="inline-num">
                               Switch zone every
-                              <input
-                                type="number"
+                              <NumberField
                                 min={2}
+                                max={3600}
                                 value={settings.timezoneCycleSec}
-                                onChange={(e) =>
-                                  persist({ ...settings, timezoneCycleSec: Number(e.target.value) })
+                                onCommit={(timezoneCycleSec) =>
+                                  persist({ ...settings, timezoneCycleSec })
                                 }
                               />
                               s
@@ -1839,25 +1851,28 @@ export function App() {
                 <div className="conn">
                   <label>
                     IP Address
-                    <input
+                    <RequiredText
+                      maxLength={255}
                       value={settings.osc.ip}
-                      onChange={(e) => updateOsc({ ip: e.target.value })}
+                      onCommit={(ip) => updateOsc({ ip })}
                     />
                   </label>
                   <label>
                     Send Port
-                    <input
-                      type="number"
+                    <NumberField
+                      min={1}
+                      max={65535}
                       value={settings.osc.port}
-                      onChange={(e) => updateOsc({ port: Number(e.target.value) })}
+                      onCommit={(port) => updateOsc({ port })}
                     />
                   </label>
                   <label>
                     Listen Port
-                    <input
-                      type="number"
+                    <NumberField
+                      min={1}
+                      max={65535}
                       value={settings.osc.listenPort}
-                      onChange={(e) => updateOsc({ listenPort: Number(e.target.value) })}
+                      onCommit={(listenPort) => updateOsc({ listenPort })}
                     />
                   </label>
                 </div>
