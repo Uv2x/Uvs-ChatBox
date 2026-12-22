@@ -22,6 +22,8 @@ export const FEATURE_TO_MODULE: Record<string, ModuleId> = {
   pc: 'pcComponents',
   network: 'network',
   ping: 'ping',
+  world: 'vrchat',
+  counters: 'counters',
   weather: 'weather',
   battery: 'battery',
   session: 'session',
@@ -43,6 +45,7 @@ export const MODULE_HINTS: Record<ModuleId, string> = {
   battery: '{devices} {percent} {charging} {status}',
   session: '{session}',
   ping: '{ping} {region}',
+  counters: '{counters}',
 };
 
 export interface ModuleControls {

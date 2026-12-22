@@ -190,7 +190,10 @@ export function BackgroundPicker(props: {
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
-            onChange={(e) => onFile(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              onFile(e.target.files?.[0] ?? null);
+              e.target.value = ''; // so the same picture can be picked again
+            }}
             hidden
           />
         </label>

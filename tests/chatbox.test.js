@@ -220,3 +220,84 @@ test('pill: off unless switched on, and an unknown way falls back to the first',
   assert.equal(pillWay({ enabled: true, way: 'b' }), 'b');
   assert.equal(pillWay({ enabled: true, way: 'nope' }), 'a');
 });
+
+const statusPins = {
+  statuses: [
+    { id: 'available', label: 'Available', text: 'here' },
+    { id: 'busy', label: 'Busy', text: 'busy' },
+    { id: 'sleep', label: 'Sleeping', text: 'zzz' },
+  ],
+};
+
+test('a scheduled status takes the place of the others; a click joins them', async () => {
+  const { engine, keys } = engineWith(statusPins);
+  await engine.run({ kind: 'setStatus', statusId: 'busy' });
+  await engine.run({ kind: 'sendText', text: 'mine', pinKey: 'manual:mine' });
+  await engine.run({ kind: 'setStatus', statusId: 'available' });
+  assert.deepEqual(keys(), ['status:busy', 'manual:mine', 'status:available']);
+  await engine.run({ kind: 'setStatus', statusId: 'sleep', replace: true });
+  assert.deepEqual(keys(), ['manual:mine', 'status:sleep']);
+});
+
+test('a status that was taken away is not the current one any more', async () => {
+  const { engine } = engineWith(statusPins);
+  const told = [];
+  engine.on('status-set', (id) => told.push(id));
+  await engine.run({ kind: 'setStatus', statusId: 'sleep' });
+  await engine.run({ kind: 'setStatus', statusId: 'busy' });
+  engine.removePin('status:busy');
+  assert.equal(engine.getState().currentStatusId, 'sleep');
+  engine.clearAllPins();
+  assert.equal(engine.getState().currentStatusId, 'available');
+  assert.deepEqual(told, ['sleep', 'busy'], 'taking one away is not a new status');
+});
+
+test('undo takes back the last message and nothing else', async () => {
+  const { engine, keys } = engineWith();
+  for (const text of ['A', 'B']) {
+    await engine.run({ kind: 'sendText', text, pinKey: `manual:${text}` });
+  }
+  await engine.run({ kind: 'sendText', text: 'later', pinKey: 'scheduled:1', pinForMs: 60_000 });
+  assert.equal((await engine.undoLast()).ok, true);
+  assert.deepEqual(keys(), ['manual:A', 'scheduled:1']);
+  await engine.undoLast();
+  assert.deepEqual(keys(), ['scheduled:1']);
+  assert.equal((await engine.undoLast()).ok, false);
+});
+
+test('only adding a pin may start live updates', async () => {
+  const { engine } = engineWith();
+  const ticks = [];
+  engine.on('request-tick', (t) => ticks.push(t));
+  await engine.run({ kind: 'sendText', text: 'A', pinKey: 'manual:A' });
+  await engine.run({ kind: 'sendText', text: 'B', pinKey: 'manual:B' });
+  engine.removePin('manual:A');
+  engine.removePin('manual:B');
+  assert.deepEqual(ticks, [
+    { added: true },
+    { added: true },
+    { added: false, forgot: false },
+    { added: false, forgot: true },
+  ]);
+});
+
+test('without pinning, scheduled messages and the AFK line still stay up', async () => {
+  const { engine, sent, keys } = engineWith({ pinSentMessages: false });
+  await engine.run({ kind: 'sendText', text: 'party!', pinKey: 'scheduled:1', pinForMs: 60_000 });
+  await engine.run({ kind: 'sendText', text: 'brb', pinKey: 'autoresponder' });
+  assert.deepEqual(keys(), ['scheduled:1', 'autoresponder']);
+  await engine.run({ kind: 'sendText', text: 'mine', pinKey: 'manual:mine' });
+  assert.deepEqual(keys(), ['scheduled:1', 'autoresponder']);
+  assert.deepEqual(
+    sent.map((s) => s.text),
+    ['mine'],
+  );
+});
+
+test('a turn is over on time, and also when the clock was set back', () => {
+  const { turnOver } = dist('shared', 'pinRotation.js');
+  assert.equal(turnOver(10_000, 5000, 14_000), false);
+  assert.equal(turnOver(10_000, 5000, 14_990), true, 'timers can be a hair early');
+  assert.equal(turnOver(10_000, 5000, 15_000), true);
+  assert.equal(turnOver(10_000, 5000, 9_000), true);
+});

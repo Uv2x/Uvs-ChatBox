@@ -108,6 +108,9 @@ export function handshake(
 const GAP_MS = 4000;
 /** Median of the last few samples, so one slow handshake doesn't jump the line. */
 const KEEP = 3;
+/** Samples older than this say nothing about the ping now. With updates that
+ *  far apart, each one waits for a fresh handshake. */
+const STALE_MS = 30_000;
 
 function median(xs: number[]): number | null {
   if (xs.length === 0) return null;
@@ -118,8 +121,8 @@ function median(xs: number[]): number | null {
 }
 
 /** Keeps a smoothed reading for the current target. `read` never blocks
- *  longer than one handshake, and only the first reading for a new target
- *  waits; after that it returns the cached value and refreshes behind. */
+ *  longer than one handshake, and only the first reading for a new target (or
+ *  after a long gap) waits; after that it returns the cached value and refreshes behind. */
 export class PingMonitor {
   private key = '';
   private samples: number[] = [];
@@ -139,6 +142,10 @@ export class PingMonitor {
       this.misses = 0;
       this.lastStart = 0;
       this.inFlight = null;
+    }
+    if (!this.inFlight && Date.now() - this.lastStart >= STALE_MS) {
+      this.samples = [];
+      this.misses = 0;
     }
     if (!this.inFlight && Date.now() - this.lastStart >= GAP_MS) {
       this.lastStart = Date.now();

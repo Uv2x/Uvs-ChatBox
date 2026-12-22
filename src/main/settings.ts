@@ -4,6 +4,7 @@ import path from 'path';
 import log from 'electron-log';
 import type { AppSettings } from '../shared/types';
 import { opened, sealText, sealed, windowsVault, type Vault } from './secretKey';
+import { CLUB_DEFAULT } from '../shared/clubs';
 
 const DEFAULTS: AppSettings = {
   osc: {
@@ -48,6 +49,7 @@ const DEFAULTS: AppSettings = {
     { id: 'session', enabled: false, order: 13, template: '⏱️ in VR {session}' },
     // Round trip to the VRChat instance's region (main/ping.ts).
     { id: 'ping', enabled: false, order: 14, template: '📶 {ping}ms' },
+    { id: 'counters', enabled: false, order: 15, template: '{counters}' },
   ],
   updateIntervalSec: 3,
   clock24h: true,
@@ -86,6 +88,10 @@ const DEFAULTS: AppSettings = {
       { id: 'vc_clear', match: 'clear chatbox', actions: [{ kind: 'clearChatbox' }] },
     ],
   },
+
+  hotkeys: {},
+  clubQuiet: CLUB_DEFAULT,
+  avatarCounters: [],
 
   chatboxClips: {
     enabled: false,
@@ -823,7 +829,7 @@ export class SettingsStore {
       modules: mods,
       audioStatus: { ...base.audioStatus, ...(over.audioStatus || {}) },
       afk: { ...base.afk, ...(over.afk || {}) },
-      timezones: over.timezones && over.timezones.length ? over.timezones : base.timezones,
+      timezones: Array.isArray(over.timezones) ? over.timezones : base.timezones,
       pcComponents: { ...base.pcComponents, ...(over.pcComponents || {}) },
       appearance: { ...base.appearance, ...(over.appearance || {}) },
       statuses,
@@ -864,6 +870,7 @@ export class SettingsStore {
         ...(base.micMusic ?? { enabled: false, volume: 0.3, duck: true }),
         ...(over.micMusic || {}),
       },
+      clubQuiet: { ...CLUB_DEFAULT, ...(over.clubQuiet || {}) },
       sessionRecap: {
         ...(base.sessionRecap ?? { enabled: false, notify: true }),
         ...(over.sessionRecap || {}),

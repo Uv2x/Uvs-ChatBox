@@ -157,6 +157,8 @@ export interface FormatInput {
   /** Ping line reading (main/ping.ts). null/undefined hides the line; a
    *  reading with ms null shows "--" (target not answering). */
   ping?: PingReading | null;
+  /** Avatar Counters, already written out ("booped 12x · hugged 3x"). */
+  counters?: string;
   /** PC / laptop battery reading for the {percent}/{charging} tokens. */
   /** When non-empty, prepended as the first chatbox line on every tick.
    *  Set by the live loop from engine.state.lastSentText so manually-
@@ -298,7 +300,7 @@ export function formatChatbox(input: FormatInput): string {
         // Prefix-style: show only when muted/deafened (or notify recently changed).
         const a = audio;
         if (a) {
-          const recentlyChanged = Date.now() - a.changedAt < 5000;
+          const recentlyChanged = Date.now() - (a.mutedAt ?? a.changedAt) < 5000;
           // Muted first: "deafened" comes from VRChat's Earmuffs, which many
           // players leave on, and it used to hide "Muted" for good.
           if (a.muted) {
@@ -388,6 +390,10 @@ export function formatChatbox(input: FormatInput): string {
         }
         break;
       }
+      case 'counters': {
+        if (input.counters) lines.push(fill(tpl, { counters: input.counters }));
+        break;
+      }
       case 'session': {
         // Time since VRChat.exe launched. Suppressed when the game isn't
         // running (or the user plays standalone, where no local process
@@ -422,7 +428,8 @@ export function formatChatbox(input: FormatInput): string {
   // (manual sends, phrases, status clicks, AI lines, webhook receives)
   // gets capped — not just the live loop. See osc.ts.
 
-  return lines.join('\n');
+  // A line whose tokens are all empty must not leave a gap.
+  return lines.filter((l) => l.trim()).join('\n');
 }
 
 /** ChatBox Clip system (ported from VRCOSC's ChatBox animation).
@@ -468,6 +475,7 @@ export function pickClip(input: FormatInput): { id: string; text: string } | nul
     values.playerCount = String(input.vrchat.playerCount);
     values.instanceType = input.vrchat.instanceType || '';
   }
+  if (input.counters) values.counters = input.counters;
   values.afk = afk?.afk ? '1' : '';
   values.idle = afk?.afk ? String(Math.floor(afk.idleSec / 60)) : '';
   values.muted = audio?.muted ? '1' : '';

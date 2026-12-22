@@ -66,7 +66,15 @@ export class WhisperDownloader extends EventEmitter {
     return p;
   }
 
+  /** How the last download is going or went, for a page opened meanwhile. */
+  latest(): DownloaderEvent | null {
+    return this.last;
+  }
+
+  private last: DownloaderEvent | null = null;
+
   private tell(e: DownloaderEvent): void {
+    this.last = e;
     this.emit('event', e);
   }
 

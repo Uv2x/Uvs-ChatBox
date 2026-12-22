@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { AppSettings, AfkState } from '../shared/types';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 import { NumberField } from './fields';
+import { useKept } from './kept';
 
 /** Smart AFK feature panel. Wires the AFK module's threshold/label config
  *  AND surfaces the auto-responder toggle (which used to be buried under
@@ -10,7 +11,7 @@ import { NumberField } from './fields';
  *  so users can confirm detection is actually working before relying on it. */
 export function AfkPanel(props: { settings: AppSettings; onPersist: (s: AppSettings) => void }) {
   const { settings, onPersist } = props;
-  const [live, setLive] = useState<AfkState | null>(null);
+  const [live, setLive] = useKept<AfkState | null>('afk-live', null);
   // Track when the panel was mounted so we can show "polling for X seconds"
   // — useful sanity feedback if the AFK probe fails silently.
   const mountedAt = useRef(Date.now());
@@ -34,7 +35,7 @@ export function AfkPanel(props: { settings: AppSettings; onPersist: (s: AppSetti
       alive = false;
       window.clearInterval(id);
     };
-  }, []);
+  }, [setLive]);
 
   const fmt = (secs: number) => {
     if (secs < 60) return `${secs}s`;
@@ -50,7 +51,9 @@ export function AfkPanel(props: { settings: AppSettings; onPersist: (s: AppSetti
   const cfgAuto = settings.autoResponder;
   const hmd = live?.hmd;
   const hmdLabel = !hmd?.available
-    ? '— (SteamVR not detected)'
+    ? live === null
+      ? '—'
+      : '— (SteamVR not detected)'
     : hmd.onHead
       ? '🥽 On head (in VR)'
       : '🪑 Off head';
@@ -88,7 +91,9 @@ export function AfkPanel(props: { settings: AppSettings; onPersist: (s: AppSetti
           {/* Live state — confirms detection is actually working. */}
           <div className={`afk-live ${isAfk ? 'on' : ''}`}>
             <div className="afk-live-head">
-              <span className="afk-live-label">{isAfk ? '😴 AFK' : '🟢 Active'}</span>
+              <span className="afk-live-label">
+                {live === null ? 'Checking…' : isAfk ? '😴 AFK' : '🟢 Active'}
+              </span>
               <span className="afk-live-num">
                 away: <b>{fmt(idleSec)}</b> / {fmt(thresholdSec)}
               </span>
@@ -136,6 +141,7 @@ export function AfkPanel(props: { settings: AppSettings; onPersist: (s: AppSetti
             checked={cfgAuto.onMute}
             onChange={(onMute) => onPersist({ ...settings, autoResponder: { ...cfgAuto, onMute } })}
             label="Also trigger when muted in VRChat"
+            hint="Not while you’re wearing the headset."
           />
           <Field label="Message">
             <input

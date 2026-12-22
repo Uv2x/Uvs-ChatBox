@@ -9,10 +9,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { themeById } from './themes';
-import type { AppSettings, UiModes, UpdateStatus } from '../shared/types';
+import type { AppSettings, ModuleId, UiModes, UpdateStatus } from '../shared/types';
 import type { PillWay } from '../shared/chatboxText';
 import { NumberField } from './fields';
 import { sendProblem } from './sendResult';
+import { useKept } from './kept';
 import { orderedFeatures } from './featureList';
 import { FeatureIcon } from './icons';
 
@@ -146,8 +147,9 @@ export function SettingsPanel(props: {
   onShowWhatsNew?: () => void;
 }) {
   const { settings, onPersist, flash, onShowTour, onShowWhatsNew } = props;
-  const [update, setUpdate] = useState<UpdateStatus | null>(null);
-  const [group, setGroup] = useState<SettingsGroup>('general');
+  const [update, setUpdate] = useKept<UpdateStatus | null>('update-check', null);
+  const [group, setGroup] = useKept<SettingsGroup>('settings-group', 'general');
+  const [imports, setImports] = useState(0);
   const pill = settings.pill ?? { enabled: false, way: 'a' as const };
   // Whether app.setLoginItemSettings says the app is registered to launch
   // at Windows login. We read this once on mount so the toggle reflects
@@ -159,7 +161,7 @@ export function SettingsPanel(props: {
     void window.chatbox.checkUpdate().then(setUpdate);
     // Background checks and download progress arrive here too.
     return window.chatbox.onUpdateStatus(setUpdate);
-  }, []);
+  }, [setUpdate]);
   useEffect(() => {
     void window.chatbox.getLoginItem().then(setLoginItem);
   }, []);
@@ -171,8 +173,10 @@ export function SettingsPanel(props: {
   };
   const importNow = async () => {
     const res = await window.chatbox.importSettings();
-    if (res.ok) flash(`✓ Imported ${res.path}`);
-    else if (res.reason !== 'cancelled') flash(`Import failed: ${res.reason}`);
+    if (res.ok) {
+      flash(`✓ Imported ${res.path}`);
+      setImports((n) => n + 1); // it made a backup first
+    } else if (res.reason !== 'cancelled') flash(`Import failed: ${res.reason}`);
   };
   const resetAll = async () => {
     const ok = window.confirm(
@@ -345,8 +349,8 @@ export function SettingsPanel(props: {
       <h3 className="ctl-h">Danger Zone</h3>
       <p className="set-hint">
         Reset everything to factory defaults — every toggle, status, pin, saved message, theme, and
-        feature setting. Your current config is backed up first (see the Backups list above), so
-        this is recoverable.
+        feature setting. Your current config is backed up first (it shows up in the list of
+        backups), so this is recoverable.
       </p>
       <div className="row">
         <button className="btn danger" onClick={resetAll}>
@@ -498,7 +502,7 @@ export function SettingsPanel(props: {
           </p>
           <Toggle
             label="Enable secondary row cycler"
-            hint="Adds a second \\n-separated line to /chatbox/input"
+            hint="Lines with nothing to show are skipped"
             checked={!!settings.secondaryCycle?.enabled}
             onChange={(v) =>
               onPersist({
@@ -536,20 +540,7 @@ export function SettingsPanel(props: {
               </div>
               <p className="set-hint">Modules to cycle through (check to include):</p>
               <div className="row">
-                {(
-                  [
-                    'audiostatus',
-                    'afk',
-                    'media',
-                    'clock',
-                    'timezone',
-                    'pcComponents',
-                    'network',
-                    'ping',
-                    'custom',
-                    'vrchat',
-                  ] as const
-                ).map((mid) => {
+                {SECOND_ROW_LINES.map(([mid, label]) => {
                   const enabled = settings.secondaryCycle?.moduleIds?.includes(mid) ?? false;
                   return (
                     <label key={mid} className="chk" style={{ marginRight: 12 }}>
@@ -570,7 +561,7 @@ export function SettingsPanel(props: {
                           });
                         }}
                       />
-                      {mid}
+                      {label}
                     </label>
                   );
                 })}
@@ -637,11 +628,10 @@ export function SettingsPanel(props: {
               </label>
               <button
                 className="btn ghost"
-                onClick={async () =>
-                  flash(
-                    sendProblem(await window.chatbox.pillTest()) || 'Test sent. Look in VRChat.',
-                  )
-                }
+                onClick={async () => {
+                  const r = await window.chatbox.pillTest().catch(() => null);
+                  flash(r ? sendProblem(r) || 'Test sent. Look in VRChat.' : "Couldn't send it");
+                }}
               >
                 Send a test to VRChat
               </button>
@@ -651,9 +641,9 @@ export function SettingsPanel(props: {
           {/* Auto-translate outgoing chatbox text. */}
           <h3 className="ctl-h">Auto-translate</h3>
           <p className="set-hint">
-            Translate every outgoing chatbox message to the target language before sending. Uses
-            Google Translate's free gateway (no API key required). Original language is
-            auto-detected.
+            Translates what you type and dictate before it is sent (not statuses, scheduled messages
+            or AI lines). Uses Google Translate's free gateway (no API key required). Original
+            language is auto-detected.
           </p>
           <Toggle
             label="Enable auto-translate"
@@ -821,11 +811,9 @@ export function SettingsPanel(props: {
           {/* VRChat log integration — toggles the output_log tailer. */}
           <h3 className="ctl-h">VRChat Output Log</h3>
           <p className="set-hint">
-            Reads VRChat's local output log to expose <code>{'{world}'}</code>,
-            <code>{' {instanceType}'}</code>, <code>{' {playerCount}'}</code>,
-            <code>{' {lastJoin}'}</code>, <code>{' {lastLeave}'}</code>,<code>{' {avatar}'}</code>{' '}
-            tokens you can use in any module template (and a dedicated <em>VRChat</em> module in
-            your module list). No API access — purely reads files VRChat already writes.
+            Reads the log VRChat writes on this PC, for World &amp; Players, ChatBox Clips, Discord
+            and the other features that need to know where you are. They turn it on by themselves.
+            It never signs in to VRChat.
           </p>
           <Toggle
             label="Enable VRChat log tailer"
@@ -981,7 +969,7 @@ export function SettingsPanel(props: {
             </div>
             <section className="set-card">
               <p className="set-eyebrow">Snapshots</p>
-              <BackupsList settings={settings} flash={flash} />
+              <BackupsList key={imports} settings={settings} flash={flash} />
             </section>
             <section className="set-card set-danger">{dangerZone}</section>
           </div>
@@ -1007,7 +995,7 @@ export function SettingsPanel(props: {
             {/* Automatic backups in %APPDATA%\osc-chatbox\backups\ (which ones
             are kept: see staleBackups). Pick one and click Restore to roll
             back without having to re-import a manual export. */}
-            <BackupsList settings={settings} flash={flash} />
+            <BackupsList key={imports} settings={settings} flash={flash} />
 
             {/* Danger zone — factory reset. Wipes settings.json to defaults and
             hard-resets the engine's runtime pins/status. A pre-reset backup is
@@ -1018,6 +1006,24 @@ export function SettingsPanel(props: {
     </div>
   );
 }
+
+/** Lines the second row can take turns with. */
+const SECOND_ROW_LINES: ReadonlyArray<readonly [ModuleId, string]> = [
+  ['audiostatus', 'Mute / Deaf'],
+  ['afk', 'AFK'],
+  ['media', 'Now Playing'],
+  ['clock', 'Clock'],
+  ['timezone', 'Timezones'],
+  ['pcComponents', 'PC Components'],
+  ['network', 'Network'],
+  ['ping', 'Ping'],
+  ['battery', 'Battery'],
+  ['weather', 'Weather'],
+  ['session', 'Session Timer'],
+  ['custom', 'Custom Text'],
+  ['vrchat', 'World & Players'],
+  ['counters', 'Avatar Counters'],
+];
 
 /** Auto-backup list. Polls main once on mount; user picks a row and clicks
  *  Restore to roll back. Main applies it and sends the window the restored

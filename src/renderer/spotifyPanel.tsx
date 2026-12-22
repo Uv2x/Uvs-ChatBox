@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AppSettings, MediaInfo } from '../shared/types';
 import { renderBar, BAR_STYLES, type BarStyle } from '../shared/progressBar';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
@@ -230,7 +230,9 @@ export function SpotifyPanel(props: {
                   </select>
                 </Field>
               )}
-              <p className="small muted">Needs Live Updates running (Control tab).</p>
+              <p className="small muted">
+                Needs Live Updates running (Control tab) and the Now Playing line on.
+              </p>
             </>
           )}
         </FeatSection>
@@ -245,14 +247,17 @@ const mmss = (sec: number) =>
 /** Maison: the song playing right now on a turning record, with its
  *  progress. Polls Windows Media Session while the page is open and moves
  *  the bar on between polls. */
+/** The last poll and when its position was first reported. Kept outside: some
+ *  apps never update the position, and the bar would jump back on each visit. */
+const lastPoll = { media: null as MediaInfo | null, seen: '', at: 0 };
+
 function NowPlayingHero(props: { tile?: boolean }) {
-  const [media, setMedia] = useState<MediaInfo | null>(null);
-  const [gotAt, setGotAt] = useState(() => Date.now());
+  const [media, setMedia] = useState(lastPoll.media);
+  const [gotAt, setGotAt] = useState(lastPoll.at);
   const [now, setNow] = useState(() => Date.now());
   // What the last poll reported. The bar is re-anchored only when this
   // changes: many apps report the same position for several polls, and
   // re-anchoring on each one made the bar snap back every 3 s.
-  const lastSeen = useRef('');
   useEffect(() => {
     let cancelled = false;
     const poll = () =>
@@ -262,10 +267,12 @@ function NowPlayingHero(props: { tile?: boolean }) {
           if (cancelled) return;
           setMedia(m);
           const seen = m ? `${m.title}\u0000${m.artist}\u0000${m.playing}\u0000${m.position}` : '';
-          if (seen !== lastSeen.current) {
-            lastSeen.current = seen;
-            setGotAt(Date.now());
+          lastPoll.media = m;
+          if (seen !== lastPoll.seen) {
+            lastPoll.seen = seen;
+            lastPoll.at = Date.now();
           }
+          setGotAt(lastPoll.at);
         })
         .catch(() => {});
     poll();

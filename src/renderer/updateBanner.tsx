@@ -8,7 +8,16 @@ export function UpdateBanner() {
   const [u, setU] = useState<UpdateStatus | null>(null);
   const [hiddenFor, setHiddenFor] = useState<string | null>(null);
 
-  useEffect(() => window.chatbox.onUpdateStatus((s: UpdateStatus) => setU(s)), []);
+  useEffect(() => {
+    // It may have been found before this window was there to hear it.
+    void window.chatbox.getUpdateStatus().then((s) => s && setU((now) => now ?? s));
+    return window.chatbox.onUpdateStatus(setU);
+  }, []);
+  // "Later" was for the offer; a download that was started has news.
+  const downloading = u?.downloading === true;
+  useEffect(() => {
+    if (downloading) setHiddenFor(null);
+  }, [downloading]);
 
   if (!u || !(u.available || u.downloading || u.downloaded)) return null;
   // "Later" hides it for this version only — a newer release shows again.
@@ -41,10 +50,11 @@ export function UpdateBanner() {
         <>
           <span>
             ⬆ Update <b>v{u.latestVersion}</b> is available (you have v{u.currentVersion}).
+            {u.error && ` The download failed: ${u.error}.`}
           </span>
           <span className="grow" />
           <button className="btn primary tiny" onClick={() => void window.chatbox.applyUpdate()}>
-            Download
+            {u.error ? 'Try again' : 'Download'}
           </button>
           <button className="btn ghost tiny" onClick={() => setHiddenFor(u.latestVersion ?? '')}>
             Later

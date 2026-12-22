@@ -24,6 +24,8 @@ export class VrchatProcessWatcher extends EventEmitter {
   private since: number | null = null;
   private checking = false;
   private asked = false;
+  /** Process ids of the VRChat that is running. */
+  private pids: string[] = [];
 
   /** Epoch ms VRChat has been running since, or null when it isn't. */
   runningSince(): number | null {
@@ -56,6 +58,31 @@ export class VrchatProcessWatcher extends EventEmitter {
     this.running = false;
     this.asked = false;
     this.since = null;
+    this.pids = [];
+  }
+
+  /** What Windows says is running now: the ids of VRChat's processes. */
+  seen(pids: string[]): void {
+    this.asked = true;
+    // Closed and opened again between two looks: still two sessions.
+    const other = pids.length > 0 && !pids.some((p) => this.pids.includes(p));
+    if (this.running && (pids.length === 0 || other)) {
+      // Listeners get when the session began (the session recap needs
+      // it, and `since` is already cleared by the time they run).
+      const startedAt = this.since;
+      this.running = false;
+      this.since = null;
+      log.info('[vrchatWatch] VRChat exited');
+      this.emit('stopped', startedAt);
+    }
+    this.pids = pids;
+    if (pids.length > 0 && !this.running) {
+      this.running = true;
+      this.since = Date.now(); // provisional until the real start time lands
+      void this.fetchStartTime();
+      log.info('[vrchatWatch] VRChat started');
+      this.emit('started');
+    }
   }
 
   private poll(): Promise<void> {
@@ -74,23 +101,9 @@ export class VrchatProcessWatcher extends EventEmitter {
             resolve();
             return;
           }
-          this.asked = true;
-          const nowRunning = /VRChat\.exe/i.test(String(stdout || ''));
-          if (nowRunning && !this.running) {
-            this.running = true;
-            this.since = Date.now(); // provisional until the real start time lands
-            void this.fetchStartTime();
-            log.info('[vrchatWatch] VRChat started');
-            this.emit('started');
-          } else if (!nowRunning && this.running) {
-            // Listeners get when the session began (the session recap needs
-            // it, and `since` is already cleared by the time they run).
-            const startedAt = this.since;
-            this.running = false;
-            this.since = null;
-            log.info('[vrchatWatch] VRChat exited');
-            this.emit('stopped', startedAt);
-          }
+          // "VRChat.exe","1234","Console",...
+          const rows = String(stdout || '').matchAll(/"VRChat\.exe","(\d+)"/gi);
+          this.seen([...rows].map((m) => m[1] ?? ''));
           resolve();
         },
       );
@@ -99,7 +112,8 @@ export class VrchatProcessWatcher extends EventEmitter {
 
   /** One-shot: replace the provisional `since` with the process's actual
    *  start time (matters when VRChat was already up before this app). */
-  private fetchStartTime(): Promise<void> {
+  private fetchStartTime(tries = 3): Promise<void> {
+    const pids = this.pids.join();
     return new Promise((resolve) => {
       execFile(
         'powershell.exe',
@@ -109,12 +123,20 @@ export class VrchatProcessWatcher extends EventEmitter {
           '-Command',
           // DateTimeOffset gives epoch ms directly; silence errors so a
           // permissions hiccup just keeps the provisional timestamp.
-          "try { [long]([System.DateTimeOffset](Get-Process VRChat -ErrorAction Stop).StartTime).ToUnixTimeMilliseconds() } catch { '' }",
+          "try { [long]([System.DateTimeOffset](Get-Process VRChat -ErrorAction Stop | Sort-Object StartTime | Select-Object -First 1).StartTime).ToUnixTimeMilliseconds() } catch { '' }",
         ],
         { windowsHide: true, timeout: 8000 },
         (_err, stdout) => {
           const ms = Number(String(stdout || '').trim());
-          if (Number.isFinite(ms) && ms > 0 && this.running) this.since = ms;
+          if (!this.running || pids !== this.pids.join()) return resolve();
+          if (!(Number.isFinite(ms) && ms > 0)) {
+            // Not known yet: "this session" must not start over on a guess.
+            if (tries > 1) setTimeout(() => void this.fetchStartTime(tries - 1), 5000).unref();
+            return resolve();
+          }
+          this.since = ms;
+          // 'started' comes before the real start time is known; this doesn't.
+          this.emit('session', this.since);
           resolve();
         },
       );

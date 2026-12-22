@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { HealthCheck, HealthStatus } from '../shared/types';
 import { FeatureHead } from './featureLayout';
 import { NavIcon } from './icons';
+import { useKept } from './kept';
 
 /** System Check — one screen answering "why isn't X working?". Runs every
  *  check in the main process (src/main/health.ts) and shows problems first,
@@ -12,9 +13,10 @@ const ICON: Record<HealthStatus, string> = { error: '✕', warn: '!', ok: '✓',
 
 export function HealthPanel(props: { flash: (m: string) => void }) {
   const { flash } = props;
-  const [rows, setRows] = useState<HealthCheck[] | null>(null);
+  // The last results stay up while it checks again.
+  const [rows, setRows] = useKept<HealthCheck[] | null>('health-rows', null);
   const [running, setRunning] = useState(false);
-  const [checkedAt, setCheckedAt] = useState<Date | null>(null);
+  const [checkedAt, setCheckedAt] = useKept<Date | null>('health-at', null);
 
   const run = useCallback(async () => {
     setRunning(true);
@@ -33,7 +35,7 @@ export function HealthPanel(props: { flash: (m: string) => void }) {
     } finally {
       setRunning(false);
     }
-  }, [flash]);
+  }, [flash, setRows, setCheckedAt]);
 
   useEffect(() => {
     void run();

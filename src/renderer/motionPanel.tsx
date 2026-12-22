@@ -63,9 +63,10 @@ function useMotionLive(): MotionLive | null {
   return live;
 }
 
-/** Audio devices of one kind, kept up to date as things are plugged in. */
-function useAudioDevices(kind: MediaDeviceKind): MediaDeviceInfo[] {
-  const [list, setList] = useState<MediaDeviceInfo[]>([]);
+/** Audio devices of one kind, kept up to date as things are plugged in. Null
+ *  until Windows has listed them: nothing is missing yet. */
+function useAudioDevices(kind: MediaDeviceKind): MediaDeviceInfo[] | null {
+  const [list, setList] = useState<MediaDeviceInfo[] | null>(null);
   useEffect(() => {
     const load = () => void listDevices(kind).then(setList);
     load();
@@ -107,8 +108,10 @@ export function MicRouteFields(props: {
 }) {
   const { settings, onPersist } = props;
   const cfg: MotionSoundsConfig = { ...MOTION_DEFAULT, ...(settings.motionSounds ?? {}) };
-  const outs = useAudioDevices('audiooutput');
-  const ins = useAudioDevices('audioinput');
+  const outsNow = useAudioDevices('audiooutput');
+  const insNow = useAudioDevices('audioinput');
+  const outs = outsNow ?? [];
+  const ins = insNow ?? [];
   const micState = useMicMixState();
   const save = (patch: Partial<MotionSoundsConfig>) =>
     onPersist({ ...settings, motionSounds: { ...cfg, ...patch } });
@@ -168,10 +171,10 @@ export function MicRouteFields(props: {
           </select>
         </Field>
       </div>
-      {!micKnown && cfg.micLabel && (
+      {insNow && !micKnown && cfg.micLabel && (
         <p className="ms-error">“{cfg.micLabel}” isn’t connected. Using Windows default.</p>
       )}
-      {cables.length === 0 && (
+      {outsNow && cables.length === 0 && (
         <p className="ms-error">
           No virtual cable found. Install the free VB-Audio Virtual Cable (or Steam, which adds
           “Steam Streaming Microphone”), then pick it here.
@@ -213,14 +216,15 @@ export function MicRouteFields(props: {
 
 /** An output device picker ('' = Windows default). */
 function OutputSelect(props: {
-  outs: MediaDeviceInfo[];
+  outs: MediaDeviceInfo[] | null;
   id: string;
   label?: string;
   onPick: (id: string, label: string) => void;
 }) {
-  const { outs, id, label, onPick } = props;
+  const { id, label, onPick } = props;
+  const outs = props.outs ?? [];
   const current = findDevice(outs, id, label);
-  const known = !id || current !== '';
+  const known = !id || current !== '' || !props.outs;
   return (
     <>
       <select
@@ -344,7 +348,7 @@ export function MotionSoundsPanel(props: { settings: AppSettings; onPersist: Per
     save({ custom: cfg.custom.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
 
   const viaMic = cfg.route === 'mic';
-  const others = outs.filter((d) => !isCable(d.label));
+  const others = outs?.filter((d) => !isCable(d.label)) ?? null;
 
   return (
     <div className="feat">

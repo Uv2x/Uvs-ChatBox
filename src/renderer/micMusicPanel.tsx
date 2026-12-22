@@ -14,6 +14,7 @@ import {
 } from './micMusic';
 import { MicRouteFields } from './motionPanel';
 import { useMicMixState } from './motionSounds';
+import { useClubState } from './clubPanel';
 
 type Persist = (next: AppSettings) => void;
 
@@ -68,6 +69,9 @@ export function MicMusicPanel(props: { settings: AppSettings; onPersist: Persist
   const save = (patch: Partial<MicMusicConfig>) =>
     onPersist({ ...settings, micMusic: { ...cfg, ...patch } });
 
+  const club = useClubState();
+  const clubStopped = club.quiet && settings.clubQuiet?.stopMusic !== false;
+
   const line = statusLine(status);
 
   return (
@@ -82,6 +86,10 @@ export function MicMusicPanel(props: { settings: AppSettings; onPersist: Persist
         <FeatSection title="Right now" wide>
           {!cfg.enabled ? (
             <p className="fs-empty">Off. Turn it on above, then play something in Spotify.</p>
+          ) : clubStopped ? (
+            <p className="fs-empty">
+              Stopped while you’re in {club.world} (Quiet in Clubs). It starts again when you leave.
+            </p>
           ) : playerError ? (
             <p className="ms-error">{playerError}</p>
           ) : mixState.state !== 'live' ? (

@@ -19,6 +19,7 @@
 // known result is used, the same way StatsCollector.collect works.
 
 import si from 'systeminformation';
+import { powerMonitor } from 'electron';
 import log from 'electron-log';
 import type { BatteryStatus, BatteryDevice } from '../shared/types';
 import { VRBatteryProbe } from './vrBattery';
@@ -28,6 +29,16 @@ import { AdbBatteryProbe } from './questBattery';
 const none = (): BatteryStatus => ({ available: false, devices: [] });
 const wait = (ms: number) => new Promise<null>((r) => setTimeout(() => r(null), ms));
 
+/** Is the PC on mains power? Asked from Windows itself: the battery reading
+ *  calls a nearly empty battery "charging". Null when unknown. */
+function pluggedIn(): boolean | null {
+  try {
+    return !powerMonitor.isOnBatteryPower();
+  } catch {
+    return null;
+  }
+}
+
 export class BatteryCollector {
   private vr = new VRBatteryProbe();
   private adb: AdbBatteryProbe;
@@ -36,7 +47,11 @@ export class BatteryCollector {
   /** How long pcCache is good for; depends on what the last read found. */
   private pcTtl = 0;
   private last: BatteryStatus = none();
+  private lastAt = 0;
   private inFlight: Promise<BatteryStatus> | null = null;
+  /** A slow read is in after all, and there was nothing recent to show while
+   *  it ran: the chatbox can be updated now. */
+  onLate: () => void = () => {};
   private static readonly PC_TTL_MS = 20_000;
   // A desktop has no battery and won't grow one, and each si.battery() call
   // starts three PowerShell processes on Windows: ask again only rarely.
@@ -81,8 +96,16 @@ export class BatteryCollector {
   }
 
   async collect(): Promise<BatteryStatus> {
-    const fresh = await Promise.race([this.refresh(), wait(BatteryCollector.WAIT_MS)]);
+    const old = Date.now() - this.lastAt > 30_000;
+    const read = this.refresh();
+    const fresh = await Promise.race([read, wait(BatteryCollector.WAIT_MS)]);
+    if (!fresh && old) void read.then(() => this.onLate());
     return fresh ?? this.last;
+  }
+
+  /** Nothing has been read yet, so "no battery" isn't known either. */
+  isPending(): boolean {
+    return this.lastAt === 0;
   }
 
   /** Start a fresh read unless one is running; it updates `last` when done,
@@ -96,6 +119,7 @@ export class BatteryCollector {
       })
       .then((res) => {
         this.last = res;
+        this.lastAt = Date.now();
         return res;
       })
       .finally(() => {
@@ -135,7 +159,7 @@ export class BatteryCollector {
               kind: 'other',
               name: 'PC',
               percent: Math.max(0, Math.min(100, Math.round(b.percent ?? 0))),
-              charging: !!b.isCharging || !!b.acConnected,
+              charging: pluggedIn() ?? (!!b.isCharging || !!b.acConnected),
             },
           ],
         };

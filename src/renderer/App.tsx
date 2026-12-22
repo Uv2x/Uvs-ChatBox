@@ -9,6 +9,7 @@ import type {
 } from '../shared/types';
 import type { LiveUpdatePayload } from './global';
 import { sendProblem } from './sendResult';
+import { whisperCapture } from './whisperCapture';
 import { chatboxRoom, countLines, pillWay, styleChatbox } from '../shared/chatboxText';
 import {
   LobbyHud,
@@ -56,6 +57,10 @@ import { FriendAlertsPanel, SessionRecapPanel } from './socialPanels';
 import { MotionSoundsPanel } from './motionPanel';
 import { MicMusicPanel } from './micMusicPanel';
 import { PingPanel } from './pingPanel';
+import { NetworkPanel } from './networkPanel';
+import { WorldPanel } from './worldPanel';
+import { ClubNotice, ClubPanel } from './clubPanel';
+import { CountersPanel } from './countersPanel';
 import { useMicMix, useMotionSounds } from './motionSounds';
 import { useMicMusic } from './micMusic';
 import { NavIcon, FeatureIcon } from './icons';
@@ -268,9 +273,11 @@ function TitleWords(props: { text: string }) {
 export function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [manualText, setManualText] = useState('');
-  const [live, setLive] = useState(false);
+  const [liveSince, setLiveSince] = useState<number | null>(null);
+  const live = liveSince !== null;
   const msgRef = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState('');
+  const [pinSince, setPinSince] = useState(0);
   const [status, setStatus] = useState('Ready');
   const [audio, setAudio] = useState<AudioStatus | null>(null);
   const [afk, setAfk] = useState<AfkState | null>(null);
@@ -347,15 +354,16 @@ export function App() {
       });
     });
     const off = window.chatbox.onLiveUpdate((p: LiveUpdatePayload) => {
-      if (p.preview) setPreview(p.preview);
+      setPreview(p.preview);
+      setPinSince(p.pinSince);
       if (p.audio) setAudio(p.audio);
       if (p.afk) setAfk(p.afk);
       if (p.instance) setInstance(p.instance);
       if (p.telemetry) setTelemetry(p.telemetry);
     });
     // Live also starts and stops by itself (a pinned status, VRChat opening).
-    void window.chatbox.isLive().then((on) => !cancelled && setLive(on));
-    const offLive = window.chatbox.onLiveState(setLive);
+    void window.chatbox.liveSince().then((since) => !cancelled && setLiveSince(since));
+    const offLive = window.chatbox.onLiveState(setLiveSince);
     // Main changed settings itself (profile switch, import, restore).
     const offSettings = window.chatbox.onSettingsUpdate(setSettings);
     return () => {
@@ -532,7 +540,8 @@ export function App() {
           setSttError(e.message);
           break;
         case 'stopped':
-          setSttState('idle');
+          // Stopped by an error: that stays on show.
+          setSttState((now) => (now === 'error' ? now : 'idle'));
           break;
       }
     });
@@ -540,6 +549,18 @@ export function App() {
     // Dependencies: re-subscribe when the autoSendDictation toggle flips so
     // the latest value is captured. `flash` is stable via useCallback([]).
   }, [settings?.featureToggles?.autoSendDictation, flash]);
+
+  // The microphone for Whisper is opened by this window: say so when it fails.
+  useEffect(
+    () =>
+      whisperCapture.subscribe(() => {
+        const problem = whisperCapture.lastError();
+        if (!problem) return;
+        setSttState('error');
+        setSttError(problem);
+      }),
+    [],
+  );
 
   const toggleDictation = useCallback(async () => {
     if (sttState === 'idle' || sttState === 'error') {
@@ -615,16 +636,17 @@ export function App() {
 
   const moveModule = (id: ModuleId, dir: -1 | 1) => {
     const sorted = [...settings.modules].sort((a, b) => a.order - b.order);
-    const idx = sorted.findIndex((m) => m.id === id);
-    const swap = idx + dir;
-    if (swap < 0 || swap >= sorted.length) return;
-    const a = sorted[idx];
-    const b = sorted[swap];
-    if (!a || !b) return;
-    const tmp = a.order;
-    a.order = b.order;
-    b.order = tmp;
-    persist({ ...settings, modules: sorted });
+    const from = sorted.findIndex((m) => m.id === id);
+    // Past the next line that is on: past one that is off nothing would change.
+    let to = from + dir;
+    while (sorted[to] && !sorted[to]?.enabled) to += dir;
+    const [line] = sorted[to] ? sorted.splice(from, 1) : [];
+    if (!line) {
+      flash(dir < 0 ? 'It’s already the first line' : 'It’s already the last line');
+      return;
+    }
+    sorted.splice(to, 0, line);
+    persist({ ...settings, modules: sorted.map((m, order) => ({ ...m, order })) });
   };
 
   const sendManual = async () => {
@@ -647,6 +669,9 @@ export function App() {
             ? 'Message sent'
             : "Opened in VRChat's keyboard",
       );
+    } catch {
+      flash("Couldn't send it. Try again");
+      return;
     } finally {
       sendingRef.current = false;
     }
@@ -654,7 +679,10 @@ export function App() {
     // what just went out, even after the textarea is cleared for the next
     // message. Auto-clears after 7s.
     setLastSent(text);
-    setManualText('');
+    // Only what was sent: dictation may have added words meanwhile.
+    setManualText((now) =>
+      now.startsWith(manualText) ? now.slice(manualText.length).trim() : now,
+    );
     if (lastSentTimer.current !== null) window.clearTimeout(lastSentTimer.current);
     lastSentTimer.current = window.setTimeout(() => {
       setLastSent('');
@@ -740,6 +768,14 @@ export function App() {
   const prism = prismTheme;
   const lux = maison || prism;
   const minimal = !!settings.ui?.minimalUi;
+
+  // Live can be on while nothing goes out.
+  const held = paused ? 'Paused' : settings.externalChatbox ? 'Another app has the chatbox' : '';
+  const sendTag = !live
+    ? 'Preview · not sending'
+    : held
+      ? `${held} · not sending`
+      : 'Live · sending';
 
   // The dictation button (Windows speech recognition); every Control layout uses it.
   const micButton = (
@@ -958,9 +994,9 @@ export function App() {
               </div>
             )}
             <AudioIndicator a={audio} />
-            <div className={`live-badge ${live ? 'on' : ''}`}>
+            <div className={`live-badge ${live && !paused ? 'on' : ''}`}>
               <span className="dot" />
-              {live ? 'LIVE' : 'NOT LIVE'}
+              {live ? (paused ? 'PAUSED' : 'LIVE') : 'NOT LIVE'}
             </div>
           </div>
         </header>
@@ -972,7 +1008,7 @@ export function App() {
         {tab === 'control' && !prism && (
           <>
             <LobbyHud
-              live={live}
+              since={liveSince}
               ip={settings.osc.ip}
               port={settings.osc.port}
               lux={
@@ -1094,9 +1130,7 @@ export function App() {
                 <div className="ctl-card">
                   <div className="ctl-card-head">
                     <h2 className="panel-title">Chatbox preview</h2>
-                    <span className="ctl-tag">
-                      {live ? 'Live · sending' : 'Preview · not sending'}
-                    </span>
+                    <span className="ctl-tag">{sendTag}</span>
                   </div>
                   <div className="preview">
                     {maison && (
@@ -1143,7 +1177,7 @@ export function App() {
                 <div className={`pz-stage ${live ? 'live' : ''}`}>
                   <div className="pz-floor" aria-hidden="true" />
                   <span className={`pz-stage-tag ${lastSent ? 'sent' : ''}`}>
-                    {lastSent ? '✓ Just sent' : live ? 'Live · sending' : 'Preview'}
+                    {lastSent ? '✓ Just sent' : live ? sendTag : 'Preview'}
                   </span>
                   <svg className="pz-avatar" viewBox="0 0 190 150" aria-hidden="true">
                     <defs>
@@ -1381,7 +1415,7 @@ export function App() {
             {/* Tab buttons moved to the left sidebar (sb-nav). */}
             {tab === 'control' && prism && (
               <OrbCard
-                live={live}
+                since={liveSince}
                 ip={settings.osc.ip}
                 port={settings.osc.port}
                 onToggle={toggleLive}
@@ -1393,7 +1427,9 @@ export function App() {
                 settings={settings}
                 onPersist={persist}
                 flash={flash}
-                onUseText={onManualChange}
+                onUseText={(text) =>
+                  onManualChange(manualText.trim() ? `${manualText.trimEnd()} ${text}` : text)
+                }
                 lux={
                   lux
                     ? { afk, instance, onOpenStatus: () => setTab('status'), pause: prism }
@@ -1407,7 +1443,7 @@ export function App() {
                 settings={settings}
                 onPersist={persist}
                 flash={flash}
-                lux={lux ? { live, preview } : undefined}
+                lux={lux ? { live, preview, pinSince } : undefined}
               />
             )}
 
@@ -1495,11 +1531,14 @@ export function App() {
                   lyric line, so it's all music-related controls in one
                   place. */}
                     {featureModule === 'media' && (
-                      <SpotifyPanel
-                        settings={settings}
-                        onPersist={persist}
-                        lux={maison ? 'maison' : prism ? 'prism' : undefined}
-                      />
+                      <>
+                        <ClubNotice settings={settings} />
+                        <SpotifyPanel
+                          settings={settings}
+                          onPersist={persist}
+                          lux={maison ? 'maison' : prism ? 'prism' : undefined}
+                        />
+                      </>
                     )}
 
                     {/* Clock — single 24h toggle lives in the Connection tab; here
@@ -1767,7 +1806,12 @@ export function App() {
                               )}
                             </div>
                           </FeatSection>
-                          <WhisperPanel settings={settings} onPersist={persist} flash={flash} />
+                          <WhisperPanel
+                            settings={settings}
+                            onPersist={persist}
+                            flash={flash}
+                            lastPhrase={lastDictated}
+                          />
                         </FeatGrid>
                       </div>
                     )}
@@ -1841,19 +1885,18 @@ export function App() {
                       </div>
                     )}
 
-                    {/* Network — purely a chatbox-line module. */}
-                    {featureModule === 'network' && (
-                      <div className="feat">
-                        <FeatureHead
-                          id="network"
-                          title="Network"
-                          desc="Shows your current download and upload speed in the chatbox, from the OS network counters."
-                        />
-                      </div>
-                    )}
+                    {featureModule === 'network' && <NetworkPanel />}
 
                     {featureModule === 'ping' && (
                       <PingPanel settings={settings} onPersist={persist} />
+                    )}
+
+                    {featureModule === 'world' && <WorldPanel settings={settings} />}
+                    {featureModule === 'club' && (
+                      <ClubPanel settings={settings} onPersist={persist} />
+                    )}
+                    {featureModule === 'counters' && (
+                      <CountersPanel settings={settings} onPersist={persist} />
                     )}
 
                     {/* AI Personality Mode — preset identity packs */}
@@ -1961,7 +2004,7 @@ export function App() {
                   </div>
                 )}
 
-                <ReachabilityTest ip={settings.osc.ip} />
+                <ReachabilityTest key={settings.osc.ip} ip={settings.osc.ip} />
 
                 <div className="opts">
                   <label className="chk">
@@ -1985,9 +2028,8 @@ export function App() {
                   <button
                     className="btn ghost"
                     onClick={async () => {
-                      flash(
-                        sendProblem(await window.chatbox.testConnection()) || 'Test message sent',
-                      );
+                      const r = await window.chatbox.testConnection().catch(() => null);
+                      flash(r ? sendProblem(r) || 'Test message sent' : "Couldn't send it");
                     }}
                   >
                     Send test message

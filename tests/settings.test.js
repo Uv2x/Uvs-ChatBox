@@ -376,3 +376,21 @@ test('no encryption available, another PC, damaged files', () => {
   assert.equal(sealText('null', vault), 'null');
   assert.equal(sealText('{"ai":{"apiKey":""}}', vault), '{"ai":{"apiKey":""}}');
 });
+
+test('counters: the window and an import never change the numbers', async () => {
+  const store = await freshStore();
+  const s = store.get();
+  const counting = { ...s, counterValues: { counts: { a: 7 }, session: 5 } };
+  const old = { ...s, counterValues: { counts: { a: 1 }, session: 5 } };
+  assert.equal(rules.fromWindow(old, counting, s.state).counterValues.counts.a, 7);
+  assert.equal(rules.forImport(old, counting, s.state).counterValues.counts.a, 7);
+});
+
+test('old settings get the new features, switched off', async () => {
+  const store = await freshStore();
+  const s = store.normalize({ modules: [{ id: 'clock', enabled: true, order: 0 }] });
+  assert.equal(s.clubQuiet.enabled, false);
+  assert.ok(s.clubQuiet.words.includes('club'));
+  assert.equal(s.modules.find((m) => m.id === 'counters').enabled, false);
+  assert.deepEqual(s.avatarCounters, []);
+});

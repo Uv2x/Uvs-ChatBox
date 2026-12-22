@@ -99,6 +99,60 @@ async function open(gen: number): Promise<void> {
   src.connect(p);
   p.connect(c.destination);
   running = true;
+  // Unplugged (a headset going to sleep counts).
+  s.getAudioTracks()[0]?.addEventListener('ended', () => reopen(gen));
+  void defaultMic().then((name) => (usedMic = name));
+}
+
+/** Name of the microphone Windows uses by default. */
+async function defaultMic(): Promise<string> {
+  const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  return list.find((d) => d.kind === 'audioinput' && d.deviceId === 'default')?.label ?? '';
+}
+let usedMic = '';
+
+/** Open the mic once more, trying for half a minute: it is often back soon. */
+async function openAgain(gen: number): Promise<void> {
+  const until = Date.now() + 30_000;
+  for (;;) {
+    try {
+      return await open(gen);
+    } catch (e) {
+      teardown();
+      if (gen !== generation) return;
+      if (Date.now() > until) throw e;
+      await new Promise((r) => setTimeout(r, 2000));
+      if (gen !== generation) return;
+    }
+  }
+}
+
+function reopen(gen: number): void {
+  if (gen !== generation || !running || starting) return;
+  console.info('[whisper] the microphone changed, opening it again');
+  running = false;
+  teardown();
+  void launch(gen, openAgain(gen));
+}
+
+/** Keep track of an opening mic; when it fails, stop the dictation too. */
+function launch(gen: number, job: Promise<void>): Promise<void> {
+  const p: Promise<void> = job
+    .catch((e: unknown) => {
+      if (gen !== generation) return; // stopped meanwhile — not an error
+      teardown();
+      running = false;
+      lastError = `Microphone unavailable: ${(e as Error)?.message || String(e)}`;
+      console.warn('[whisper] mic capture failed:', e);
+      void window.chatbox.stopSpeechToText();
+    })
+    .finally(() => {
+      if (starting === p) starting = null;
+      notify();
+    });
+  starting = p;
+  notify();
+  return p;
 }
 
 export const whisperCapture = {
@@ -122,22 +176,7 @@ export const whisperCapture = {
     if (starting) return starting;
     lastError = '';
     const gen = generation;
-    const p: Promise<void> = open(gen)
-      .catch((e: unknown) => {
-        if (gen !== generation) return; // stopped meanwhile — not an error
-        teardown();
-        running = false;
-        lastError = `Microphone unavailable: ${(e as Error)?.message || String(e)}`;
-        console.warn('[whisper] mic capture failed:', e);
-        void window.chatbox.stopSpeechToText();
-      })
-      .finally(() => {
-        if (starting === p) starting = null;
-        notify();
-      });
-    starting = p;
-    notify();
-    return p;
+    return launch(gen, open(gen));
   },
 
   /** Close the mic. Safe to call repeatedly or while start() is pending
@@ -169,6 +208,14 @@ function wire(): void {
     const ev = e as { event?: string; engine?: string };
     if (ev.event === 'ready' && ev.engine === 'whisper') void whisperCapture.start();
     else if (ev.event === 'stopped' || ev.event === 'fatal') whisperCapture.stop();
+  });
+  // Another default microphone was chosen in Windows.
+  navigator.mediaDevices?.addEventListener('devicechange', () => {
+    if (!running) return;
+    const gen = generation;
+    void defaultMic().then((name) => {
+      if (name && usedMic && name !== usedMic) reopen(gen);
+    });
   });
 }
 wire();

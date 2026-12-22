@@ -28,20 +28,16 @@ const DIAL_TICKS = (() => {
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
-/** Seconds since `live` last turned on (0 while off), ticking once a second. */
-function useLiveSeconds(live: boolean): number {
-  const [since, setSince] = useState<number | null>(null);
+/** Seconds since live updates started (0 while off), ticking once a second.
+ *  The start comes from main: this page is gone while another tab is open. */
+function useLiveSeconds(since: number | null): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!live) {
-      setSince(null);
-      return;
-    }
-    setSince(Date.now());
+    if (since === null) return;
     setNow(Date.now());
     const iv = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(iv);
-  }, [live]);
+  }, [since]);
   return since === null ? 0 : Math.max(0, Math.floor((now - since) / 1000));
 }
 
@@ -56,8 +52,11 @@ const HEALTH_LABEL: Record<ConnHealth, string> = {
 function useConnHealth(): ConnHealth {
   const [health, setHealth] = useState<ConnHealth>('idle');
   useEffect(() => {
+    let open = true;
+    void window.chatbox.getConn().then((c) => open && setHealth(c.health));
     const off = window.chatbox.onConnUpdate((c) => setHealth(c.health));
     return () => {
+      open = false;
       off();
     };
   }, []);
@@ -126,10 +125,11 @@ export interface HudLux {
 /** Connection hero on the Control tab: Live / Standby and the address.
  *  With `lux` (the Maison theme) it becomes the watch-dial card with the
  *  facts row and the Start / Pause buttons. */
-export function LobbyHud(props: { live: boolean; ip: string; port: number; lux?: HudLux }) {
-  const { live, ip, port, lux } = props;
+export function LobbyHud(props: { since: number | null; ip: string; port: number; lux?: HudLux }) {
+  const { since, ip, port, lux } = props;
+  const live = since !== null;
   const health = useConnHealth();
-  const secs = useLiveSeconds(live && !!lux);
+  const secs = useLiveSeconds(lux ? since : null);
   const elapsed = `${pad2(Math.floor(secs / 3600))}:${pad2(Math.floor(secs / 60) % 60)}:${pad2(secs % 60)}`;
   const word = live ? 'Live' : 'Standby';
 
@@ -213,10 +213,16 @@ export function LobbyHud(props: { live: boolean; ip: string; port: number; lux?:
 
 /** Prism's connection card: a glass orb that wakes up while live, the
  *  address under it, and the Start / Stop button. */
-export function OrbCard(props: { live: boolean; ip: string; port: number; onToggle: () => void }) {
-  const { live, ip, port, onToggle } = props;
+export function OrbCard(props: {
+  since: number | null;
+  ip: string;
+  port: number;
+  onToggle: () => void;
+}) {
+  const { since, ip, port, onToggle } = props;
+  const live = since !== null;
   const health = useConnHealth();
-  const secs = useLiveSeconds(live);
+  const secs = useLiveSeconds(since);
   const clock =
     secs >= 3600
       ? `${Math.floor(secs / 3600)}:${pad2(Math.floor(secs / 60) % 60)}:${pad2(secs % 60)}`

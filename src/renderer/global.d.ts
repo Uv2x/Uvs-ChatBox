@@ -1,13 +1,12 @@
+import type { ClubState } from '../shared/clubs';
+import type { HeardParam } from '../shared/counters';
+import type { HotkeyProblem } from '../shared/hotkeys';
 import type {
   AppSettings,
   MediaInfo,
-  SystemStats,
-  AudioStatus,
   BatteryStatus,
   QuestAdbState,
   AfkState,
-  InstanceEvent,
-  OscTelemetry,
   Action,
   ActionResult,
   AppState,
@@ -16,19 +15,10 @@ import type {
   SttPushEvent,
   UpdateStatus,
   SendResult,
+  LivePayload,
 } from '../shared/types';
 
-export interface LiveUpdatePayload {
-  media: MediaInfo | null;
-  stats: SystemStats | null;
-  audio: AudioStatus | null;
-  battery: BatteryStatus | null;
-  afk: AfkState | null;
-  instance: InstanceEvent | null;
-  telemetry: OscTelemetry | null;
-  time: string;
-  preview: string;
-}
+export type LiveUpdatePayload = LivePayload;
 
 /**
  * Renderer-side TypeScript surface of `window.chatbox`.
@@ -52,10 +42,10 @@ export interface ChatboxApi {
   startLive(): Promise<boolean>;
   stopLive(): Promise<boolean>;
   /** Is the chatbox being updated? It also starts and stops by itself. */
-  isLive(): Promise<boolean>;
-  onLiveState(cb: (on: boolean) => void): () => void;
+  liveSince(): Promise<number | null>;
+  onLiveState(cb: (since: number | null) => void): () => void;
   testConnection(): Promise<SendResult>;
-  getBattery(): Promise<BatteryStatus & { diag?: string; adb?: QuestAdbState }>;
+  getBattery(): Promise<BatteryStatus & { diag?: string; adb?: QuestAdbState; pending?: boolean }>;
   questBatteryRescan(): Promise<BatteryStatus & { diag?: string; adb?: QuestAdbState }>;
   runAction(a: Action): Promise<ActionResult>;
   switchProfile(id: string): Promise<boolean>;
@@ -63,12 +53,13 @@ export interface ChatboxApi {
   getState(): Promise<AppState>;
   getHistory(): Promise<HistoryEntry[]>;
   undoLast(): Promise<ActionResult>;
-  registerHotkeys(): Promise<boolean>;
   checkUpdate(): Promise<UpdateStatus>;
   applyUpdate(): Promise<boolean>;
   onLiveUpdate(cb: (payload: LiveUpdatePayload) => void): () => void;
   onStateUpdate(cb: (s: AppState) => void): () => void;
+  getConn(): Promise<ConnStatus>;
   onConnUpdate(cb: (c: ConnStatus) => void): () => void;
+  getUpdateStatus(): Promise<UpdateStatus | null>;
   onUpdateStatus(cb: (s: UpdateStatus) => void): () => void;
   // VRCOSC-ported.
   getWeather(): Promise<{
@@ -90,8 +81,8 @@ export interface ChatboxApi {
   systemCheck(): Promise<import('../shared/types').HealthCheck[]>;
   discordPreview(): Promise<{ details: string; state: string }>;
   installUpdate(): Promise<boolean>;
-  getDiscordStatus(): Promise<{ state: string; error: string }>;
-  onDiscordStatus(cb: (s: { state: string; error: string }) => void): () => void;
+  getDiscordStatus(): Promise<{ state: string; error: string; showing: boolean }>;
+  onDiscordStatus(cb: (s: { state: string; error: string; showing: boolean }) => void): () => void;
   // Session recap + friend alerts.
   sessionsList(): Promise<{
     current: import('../shared/types').SessionRecap | null;
@@ -111,12 +102,21 @@ export interface ChatboxApi {
   micMusicStatus(): Promise<import('../shared/types').MicMusicStatus>;
   onMicMusicStatus(cb: (s: import('../shared/types').MicMusicStatus) => void): () => void;
   // Ping line: current reading for the feature page.
+  netNow(): Promise<{ online: boolean; down: number; up: number } | null>;
   pingNow(): Promise<{ ms: number | null; label: string } | null>;
   // "What's new" after an update.
   appVersion(): Promise<string>;
   // Whisper STT.
   whisperPushPcm(buf: ArrayBuffer): Promise<boolean>;
   whisperDownload(modelChoice: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  whisperDownloadState(): Promise<{
+    event: string;
+    model?: string;
+    got?: number;
+    total?: number;
+    path?: string;
+    message?: string;
+  } | null>;
   onWhisperDownload(
     cb: (e: {
       event: string;
@@ -145,6 +145,19 @@ export interface ChatboxApi {
   getPaused(): Promise<boolean>;
   setPaused(paused: boolean): Promise<boolean>;
   onPauseUpdate(cb: (paused: boolean) => void): () => void;
+
+  // Shortcuts that don't work, by id. While one is being chosen they are held.
+  getHotkeyProblems(): Promise<Record<string, HotkeyProblem>>;
+  onHotkeyProblems(cb: (p: Record<string, HotkeyProblem>) => void): () => void;
+  holdHotkeys(hold: boolean): Promise<void>;
+  // Quiet in Clubs
+  getClubState(): Promise<ClubState>;
+  onClubState(cb: (s: ClubState) => void): () => void;
+  // Avatar Counters: numbers by counter id, and what the avatar sends
+  getCounts(): Promise<Record<string, number>>;
+  onCounts(cb: (c: Record<string, number>) => void): () => void;
+  resetCount(id: string): Promise<void>;
+  heardParams(): Promise<HeardParam[]>;
 
   // VRChat output-log snapshot
   getVrchatLog(): Promise<{

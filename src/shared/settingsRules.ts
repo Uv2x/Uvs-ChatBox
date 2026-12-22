@@ -7,13 +7,20 @@
 import type { AppSettings, AppState } from './types';
 
 /** What to store when the window saves: its settings, except the fields the
- *  main process owns (the scheduled queue, the active profile, live state). */
+ *  main process owns (the scheduled queue, the counters' numbers, the active
+ *  profile, live state). */
 export function fromWindow(
   incoming: AppSettings,
   current: AppSettings,
   state: AppState,
 ): AppSettings {
-  const out: AppSettings = { ...incoming, state, scheduled: current.scheduled };
+  const out: AppSettings = {
+    ...incoming,
+    state,
+    scheduled: current.scheduled,
+    counterValues: current.counterValues,
+    vrModeSeen: current.vrModeSeen,
+  };
   if (incoming.activeProfileId !== current.activeProfileId) {
     // The window hasn't heard of a profile switch yet: its address belongs to
     // the other profile.
@@ -42,7 +49,13 @@ export function forImport(
   current: AppSettings,
   state: AppState,
 ): AppSettings {
-  const out: AppSettings = { ...imported, state, scheduled: current.scheduled };
+  const out: AppSettings = {
+    ...imported,
+    state,
+    scheduled: current.scheduled,
+    counterValues: current.counterValues,
+    vrModeSeen: current.vrModeSeen,
+  };
   if (current.questAdbPath) out.questAdbPath = current.questAdbPath;
   else delete out.questAdbPath;
   if (imported.ai) out.ai = { ...imported.ai, apiKey: current.ai?.apiKey ?? '' };

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { NumberField } from './fields';
 import { isMissed, type ScheduledMessage } from '../shared/schedule';
 import { sendProblem } from './sendResult';
+import { useKept } from './kept';
 
 const SHORT_DATE = {
   month: 'short',
@@ -16,10 +17,10 @@ const SHORT_DATE = {
 export function ScheduledSendsPanel(props: { flash: (m: string) => void }) {
   const { flash } = props;
   const [queue, setQueue] = useState<ScheduledMessage[]>([]);
-  const [text, setText] = useState('');
+  const [text, setText] = useKept('scheduled-text', '');
   // Delay in minutes (most common case). Falls back to absolute clock when
   // > 0 — keeps the picker simple instead of a full date-time control.
-  const [delayMin, setDelayMin] = useState(5);
+  const [delayMin, setDelayMin] = useKept('scheduled-delay', 5);
 
   const refresh = async () => {
     try {

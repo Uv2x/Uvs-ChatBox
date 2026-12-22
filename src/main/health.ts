@@ -30,7 +30,7 @@ export interface HealthContext {
   overlayRunning: boolean;
   /** Why it isn't up; '' when there is nothing to say. */
   overlayProblem: string;
-  discordStatus: () => { state: string; error: string };
+  discordStatus: () => { state: string; error: string; showing: boolean };
   micMusicStatus: () => MicMusicStatus;
   probeLyrics: () => Promise<LyricsStatus>;
   probeWeather: () => Promise<{ available: boolean; city?: string }>;
@@ -318,7 +318,14 @@ export async function runSystemCheck(ctx: HealthContext): Promise<HealthCheck[]>
         const d = ctx.discordStatus();
         switch (d.state) {
           case 'connected':
-            return { id, label, status: 'ok', detail: 'Connected — presence is live' };
+            return {
+              id,
+              label,
+              status: 'ok',
+              detail: d.showing
+                ? 'Connected — presence is live'
+                : 'Connected — it shows once VRChat is open',
+            };
           case 'connecting':
             return { id, label, status: 'warn', detail: 'Connecting…' };
           case 'no-id':

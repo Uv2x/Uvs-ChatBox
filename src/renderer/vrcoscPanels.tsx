@@ -9,6 +9,8 @@ import type { Action, AppSettings } from '../shared/types';
 import { whisperCapture } from './whisperCapture';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 import { NumberField } from './fields';
+import { HotkeyField, useHotkeyProblems } from './hotkeyField';
+import { HOTKEYS } from '../shared/hotkeys';
 
 type Persist = (next: AppSettings) => void;
 
@@ -89,6 +91,9 @@ export function WeatherPanel(props: {
                 disabled={!!cfg.auto}
                 onChange={(e) => setQuery(e.target.value)}
                 onBlur={() => save({ query: query.trim() })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
               />
             </Field>
             <Field label="Unit" className="narrow">
@@ -111,7 +116,7 @@ export function WeatherPanel(props: {
           <div className="row">
             <button
               className="btn ghost"
-              disabled={busy || !cfg.enabled || (!cfg.auto && !query.trim())}
+              disabled={busy || (!cfg.auto && !query.trim())}
               onClick={previewNow}
             >
               {busy ? 'Fetching…' : cfg.auto ? 'Detect + preview' : 'Preview now'}
@@ -140,7 +145,9 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
   const save = (next: Partial<NonNullable<AppSettings['voiceCommands']>>) =>
     onPersist({ ...settings, voiceCommands: { ...cfg, ...next } });
 
-  const updateCmd = (id: string, patch: { match?: string; actions?: Action[] }) =>
+  const problems = useHotkeyProblems();
+
+  const updateCmd = (id: string, patch: { match?: string; actions?: Action[]; hotkey?: string }) =>
     save({ commands: cfg.commands.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
   const removeCmd = (id: string) => save({ commands: cfg.commands.filter((c) => c.id !== id) });
   const addCmd = () =>
@@ -159,8 +166,8 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
     <div className="feat">
       <FeatureHead
         id="voice"
-        title="Voice Commands"
-        desc="While speech-to-text is running, phrases that start with the wake word are matched against your commands; the first match runs."
+        title="Voice & Shortcuts"
+        desc="Do things without leaving VRChat: say a command while you’re dictating, or press a keyboard shortcut. The switch is for the voice commands; shortcuts work either way."
         toggle={{
           on: cfg.enabled,
           onChange: (enabled) => save({ enabled }),
@@ -169,6 +176,28 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
       />
 
       <FeatGrid>
+        <FeatSection title="Shortcuts" wide>
+          {HOTKEYS.map((h) => (
+            <div className="hk-row" key={h.id}>
+              <span className="hk-what">
+                <b>{h.label}</b>
+                <span className="small muted">{h.hint}</span>
+              </span>
+              <HotkeyField
+                label={h.label}
+                value={settings.hotkeys?.[h.id]}
+                problem={problems[h.id]}
+                onChange={(accel) =>
+                  onPersist({ ...settings, hotkeys: { ...settings.hotkeys, [h.id]: accel } })
+                }
+              />
+            </div>
+          ))}
+          <p className="small muted">
+            They work while VRChat is in front. In the headset, the VR Overlay has a Dictate button.
+          </p>
+        </FeatSection>
+
         <FeatSection title="Wake word">
           <Field label="Say this before a command">
             <input
@@ -211,6 +240,14 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
                   actions={c.actions as Action[]}
                   onChange={(actions) => updateCmd(c.id, { actions })}
                 />
+                <div className="vc-steps">
+                  <HotkeyField
+                    label={c.match || 'this command'}
+                    value={c.hotkey}
+                    problem={problems[`voice:${c.id}`]}
+                    onChange={(hotkey) => updateCmd(c.id, { hotkey })}
+                  />
+                </div>
               </div>
             ))}
             {cfg.commands.length === 0 && <p className="fs-empty">No commands yet.</p>}
@@ -232,6 +269,8 @@ const ACTION_LABELS: Partial<Record<Action['kind'], string>> = {
   setStatus: 'Set status',
   clearChatbox: 'Clear the chatbox',
   switchProfile: 'Switch profile',
+  setPaused: 'Pause or resume',
+  stopDictation: 'Stop dictating',
   setParameter: 'Set avatar parameter',
   delay: 'Wait',
 };
@@ -247,7 +286,10 @@ function newAction(kind: Action['kind'], s: AppSettings): Action {
       return { kind, address: PARAM_PREFIX, value: true, valueType: 'bool' };
     case 'delay':
       return { kind, ms: 1000 };
+    case 'setPaused':
+      return { kind, paused: true };
     case 'clearChatbox':
+    case 'stopDictation':
       return { kind };
     default:
       return { kind: 'sendText', text: '' };
@@ -405,6 +447,19 @@ function ActionFields(props: {
       </>
     );
   }
+  if (a.kind === 'setPaused') {
+    return (
+      <select
+        className="grow"
+        aria-label="Pause or resume"
+        value={a.paused ? '1' : '0'}
+        onChange={(e) => onChange({ ...a, paused: e.target.value === '1' })}
+      >
+        <option value="1">Pause everything</option>
+        <option value="0">Resume</option>
+      </select>
+    );
+  }
   if (a.kind === 'delay') {
     return (
       <label className="row grow">
@@ -439,8 +494,10 @@ export function WhisperPanel(props: {
   settings: AppSettings;
   onPersist: Persist;
   flash: (m: string) => void;
+  /** What dictation heard last (also while this page was closed). */
+  lastPhrase: string;
 }) {
-  const { settings, onPersist, flash } = props;
+  const { settings, onPersist, flash, lastPhrase } = props;
   const engine = settings.sttEngine ?? 'uwp';
   const cfg = settings.whisper ?? {
     binPath: '',
@@ -455,8 +512,7 @@ export function WhisperPanel(props: {
   const [dlState, setDlState] = useState<{ model: string; got: number; total: number } | null>(
     null,
   );
-  const [lastPhrase, setLastPhrase] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(whisperCapture.lastError());
 
   const saveEngine = (e: 'uwp' | 'whisper') => onPersist({ ...settings, sttEngine: e });
   const saveCfg = (patch: Partial<typeof cfg>) =>
@@ -464,6 +520,14 @@ export function WhisperPanel(props: {
 
   // Subscribe to download progress (multiplexed event).
   useEffect(() => {
+    // One that was started before this page was opened.
+    void window.chatbox.whisperDownloadState().then((ev) => {
+      if (ev?.event === 'start' || ev?.event === 'progress') {
+        setDlState(
+          (now) => now ?? { model: ev.model ?? '', got: ev.got ?? 0, total: ev.total ?? 0 },
+        );
+      }
+    });
     const off = window.chatbox.onWhisperDownload((ev) => {
       if (ev.event === 'start' || ev.event === 'progress') {
         setDlState({ model: ev.model ?? '', got: ev.got ?? 0, total: ev.total ?? 0 });
@@ -495,7 +559,6 @@ export function WhisperPanel(props: {
     if (engine !== 'whisper') return;
     const off = window.chatbox.onSpeechEvent((e) => {
       const ev = e as { event?: string; text?: string; message?: string };
-      if (ev.event === 'phrase' && ev.text) setLastPhrase(ev.text);
       if (ev.event === 'error' || ev.event === 'fatal') setError(ev.message ?? '');
     });
     return off;
@@ -549,8 +612,8 @@ export function WhisperPanel(props: {
           <h4 className="mt">whisper.cpp binary</h4>
           <p className="small muted">
             Drop <code>whisper-cli.exe</code> (or <code>main.exe</code>) into
-            <code> %APPDATA%\Roaming\osc-chatbox\whisper\bin\ </code>or set an absolute path here.
-            Download whisper.cpp from
+            <code> %APPDATA%\osc-chatbox\whisper\bin\ </code>or set an absolute path here. Download
+            whisper.cpp from
             <code> github.com/ggerganov/whisper.cpp</code>.
           </p>
           <input
@@ -608,6 +671,11 @@ export function WhisperPanel(props: {
             <option value="pt">Portuguese</option>
             <option value="ru">Russian</option>
           </select>
+          {cfg.modelChoice.endsWith('.en') && (
+            <p className="small muted">
+              The chosen model only knows English. For another language, pick one without “.en”.
+            </p>
+          )}
 
           <h4 className="mt">Control</h4>
           <div className="row">
@@ -675,6 +743,7 @@ const CLIP_TOKENS = [
   'world',
   'playerCount',
   'instanceType',
+  'counters',
 ];
 
 export function ClipsPanel(props: { settings: AppSettings; onPersist: Persist }) {
@@ -708,7 +777,7 @@ export function ClipsPanel(props: { settings: AppSettings; onPersist: Persist })
       <FeatureHead
         id="clips"
         title="ChatBox Clips"
-        desc="Each clip is a chatbox line with a priority and an optional condition. Each time the chatbox updates, the highest-priority clip whose condition is true is sent."
+        desc="Each clip is a chatbox line with a priority and an optional condition. Each time the chatbox updates, the highest-priority clip whose condition is true is sent. Your own messages and statuses are shown above it."
         toggle={{
           on: cfg.enabled,
           onChange: (enabled) => save({ enabled }),

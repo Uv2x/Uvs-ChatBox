@@ -54,8 +54,9 @@ export class DiscordPresence extends EventEmitter {
   private stateStr: DiscordState = 'off';
   private lastError = '';
 
-  status(): { state: DiscordState; error: string } {
-    return { state: this.stateStr, error: this.lastError };
+  /** `showing`: there is something on the profile (not while VRChat is closed). */
+  status(): { state: DiscordState; error: string; showing: boolean } {
+    return { state: this.stateStr, error: this.lastError, showing: this.pending !== null };
   }
 
   /** Apply enabled + clientId. Connects, reconnects on id change, or shuts
@@ -86,7 +87,9 @@ export class DiscordPresence extends EventEmitter {
 
   /** Push the latest activity (throttled). Null clears presence. */
   setActivity(activity: DiscordActivity | null): void {
+    const changed = (activity === null) !== (this.pending === null);
     this.pending = activity;
+    if (changed) this.emit('status', this.status());
     this.maybeFlush();
   }
 

@@ -243,6 +243,14 @@ interface RawPc {
 
 const NVIDIA = 0x10de;
 const SLOW_MS = 15_000;
+/** A reading this fresh is used again. Speed and GPU load are the change since
+ *  the last one, and over a few milliseconds that is only noise. */
+const FRESH_MS = 800;
+/** How long the first network speed is measured, when there is no earlier
+ *  reading to compare with. */
+const FIRST_NET_MS = 1000;
+/** A reading older than this is not shown any more. */
+const OLD_MS = 30_000;
 
 /** "AMD Ryzen 7 9800X3D 8-Core Processor" → "Ryzen 7 9800X3D",
  *  "13th Gen Intel(R) Core(TM) i7-13700K" → "i7-13700K". */
@@ -332,6 +340,7 @@ export class StatsCollector {
   private readonly helper = new PsJsonHelper('pcStats', PS_SCRIPT);
   private inFlight: Promise<void> | null = null;
   private last: RawPc | null = null;
+  private lastReadAt = 0;
   private prevCpu = cpuTimes();
   private prevNet: { list: NetCounters[]; at: number } | null = null;
   private net: { down: number; up: number } | null = null;
@@ -347,13 +356,13 @@ export class StatsCollector {
   private readonly cpuName = shortCpuName(os.cpus()[0]?.model ?? '');
   private lastCollectAt = 0;
   private idleTimer: NodeJS.Timeout | null = null;
+  /** The first reading is in after all, later than collect() waits: the
+   *  chatbox can be updated now. */
+  onLate: () => void = () => {};
 
-  async collect(): Promise<SystemStats> {
-    // Nobody asked for a minute (lines off, live updates stopped): let the
-    // helper process go. It starts again on the next reading.
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => this.dispose(), 60_000);
-    this.idleTimer.unref?.();
+  /** `net`: a line shows the network speed. */
+  async collect(want: { net?: boolean } = {}): Promise<SystemStats> {
+    this.stayAwake();
 
     // After a gap, measure CPU load over this reading instead of averaging
     // over the whole gap.
@@ -366,9 +375,13 @@ export class StatsCollector {
     // so a slow helper can't hold up the chatbox.
     const pending = this.refresh();
     await Promise.all([
-      Promise.race([pending, wait(this.last ? 500 : 2500)]),
+      Promise.race([pending, wait(this.last && !stale ? 500 : 2500)]),
       stale ? wait(300) : null,
     ]);
+    // The helper stopped answering: old numbers would stand still forever.
+    if (this.last && Date.now() - this.lastReadAt > OLD_MS) this.forget();
+    if (!this.last) void pending.then(() => this.last && this.onLate());
+    if (want.net) await this.firstNet();
 
     const now = cpuTimes();
     const dTotal = now.total - this.prevCpu.total;
@@ -385,6 +398,13 @@ export class StatsCollector {
     if (gpu) {
       stats.gpuName = shortGpuName(gpu.name);
       if (gpu.load != null) this.lastLoad = { value: gpu.load, at: Date.now() };
+      // Windows gives the card a new id after a driver update, and a running
+      // helper only knows the old one: a new helper finds it.
+      const blind = gpu.load == null && gpu.usedMB == null;
+      if (blind && this.lastLoad && Date.now() - this.lastLoad.at > OLD_MS) {
+        this.lastLoad = null;
+        this.helper.dispose();
+      }
       const load =
         gpu.load ??
         (this.lastLoad && Date.now() - this.lastLoad.at < 10_000 ? this.lastLoad.value : null);
@@ -409,11 +429,42 @@ export class StatsCollector {
     return stats;
   }
 
+  /** The speed right now, for the Network page. Null when it can't be read. */
+  async netNow(): Promise<{ online: boolean; down: number; up: number } | null> {
+    this.stayAwake();
+    await this.refresh();
+    await this.firstNet();
+    if (!this.last) return null;
+    if (!this.prevNet) return { online: false, down: 0, up: 0 };
+    return this.net && { online: true, ...this.net };
+  }
+
+  /** Nobody asked for a minute (lines off, live updates stopped, or updates
+   *  further apart than that): let the helper process go. It starts again on
+   *  the next reading. */
+  private stayAwake(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.dispose(), 60_000);
+    this.idleTimer.unref?.();
+  }
+
+  /** The helper has just started, so there is one reading and no speed yet:
+   *  take a second one. */
+  private async firstNet(): Promise<void> {
+    if (this.net || !this.prevNet) return;
+    await wait(FIRST_NET_MS);
+    await Promise.race([this.refresh(), wait(500)]);
+  }
+
   /** Stop the helper process (idle for a minute / app quit). */
   dispose(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
     this.helper.dispose();
+    this.forget();
+  }
+
+  private forget(): void {
     this.last = null;
     this.prevNet = null;
     this.net = null;
@@ -422,6 +473,7 @@ export class StatsCollector {
   private refresh(): Promise<void> {
     if (process.platform !== 'win32') return Promise.resolve();
     if (this.inFlight) return this.inFlight;
+    if (this.last && Date.now() - this.lastReadAt < FRESH_MS) return Promise.resolve();
     const p = this.helper
       .request('READ', 8000)
       .then((line) => {
@@ -440,6 +492,7 @@ export class StatsCollector {
           return;
         }
         this.last = raw;
+        this.lastReadAt = Date.now();
         this.updateNet(Array.isArray(raw.net) ? raw.net : []);
       })
       .finally(() => {

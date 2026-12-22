@@ -256,7 +256,7 @@ export class VrchatLog extends EventEmitter {
     // "Entering Room: <world name>". We pair them: the wrld_ line gives us
     // the instance tag (public/friends/etc.), the room line gives us the
     // human-readable world name.
-    const joining = msg.match(/^Joining (wrld_[a-z0-9-]+):([0-9]+)~?(\S*)/i);
+    const joining = msg.match(/^Joining (wrld_[a-z0-9-]+):([^~\s]+)~?(\S*)/i);
     if (joining) {
       const tag = joining[3] ?? '';
       this.snap.inWorld = true;

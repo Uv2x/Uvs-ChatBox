@@ -231,7 +231,9 @@ export class LyricsService {
   /** Health of the lyrics source, for the UI. */
   status(): LyricsStatus {
     return {
-      available: this.failStreak === 0,
+      // Nobody asked since the last outage: that is over by now, or the next
+      // song will show it isn't.
+      available: this.failStreak === 0 || Date.now() > this.downUntil + 60_000,
       error: this.lastError,
       retryInSec: Math.max(0, Math.ceil((this.downUntil - Date.now()) / 1000)),
     };

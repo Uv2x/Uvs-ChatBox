@@ -84,8 +84,10 @@ export class WeatherProvider {
 
   /** Get a snapshot — possibly cached.
    *  @param query City / postcode / zip. Ignored when `auto` is true.
-   *  @param auto  Resolve the location from the user's IP address instead. */
-  async get(query: string, auto = false): Promise<WeatherSnapshot> {
+   *  @param auto  Resolve the location from the user's IP address instead.
+   *  @param force Ask even when it failed a moment ago (the user pressed a
+   *               button). */
+  async get(query: string, auto = false, force = false): Promise<WeatherSnapshot> {
     const q = (query || '').trim();
     if (!auto && !q) return this.unavailable('');
     const key = auto ? 'auto' : q.toLowerCase();
@@ -96,7 +98,7 @@ export class WeatherProvider {
 
     // Failed a moment ago: don't ask again yet.
     const failed = this.failedAt.get(key);
-    if (failed !== undefined && now - failed < WeatherProvider.FAIL_TTL_MS) {
+    if (!force && failed !== undefined && now - failed < WeatherProvider.FAIL_TTL_MS) {
       return this.fallback(key, auto ? 'auto' : q);
     }
 

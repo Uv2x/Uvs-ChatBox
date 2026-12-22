@@ -135,3 +135,61 @@ test('second row: one line only, without the pinned statuses', () => {
   );
   assert.equal(out, '📶 20ms');
 });
+
+// ---- network speed readings, with the Windows helper faked ----
+function fakeStats(mbps) {
+  const { StatsCollector } = require('../dist/main/stats.js');
+  const c = new StatsCollector();
+  const seen = { reads: 0, stops: 0, online: true };
+  c.helper = {
+    lastFailure: '',
+    request: async () => {
+      seen.reads++;
+      const rx = Math.round((Date.now() / 1000) * mbps * 125_000);
+      return JSON.stringify({ gpus: [], net: seen.online ? [{ id: 'eth', rx, tx: 0 }] : [] });
+    },
+    dispose: () => seen.stops++,
+  };
+  c.cpuTemp.supported = false; // no real probe
+  return { c, seen };
+}
+const near = (v, want) => assert.ok(Math.abs(v - want) < want * 0.1, `${v} is not about ${want}`);
+const onWindows = { skip: process.platform !== 'win32' };
+
+test(
+  'net: the very first update has a speed, also after the helper was let go',
+  onWindows,
+  async () => {
+    const { c } = fakeStats(50);
+    near((await c.collect({ net: true })).netDownMbps, 50);
+    c.dispose(); // what happens between updates that are a minute or more apart
+    near((await c.collect({ net: true })).netDownMbps, 50);
+    c.dispose();
+  },
+);
+
+test('net: two updates in a row use the same reading', onWindows, async () => {
+  const { c, seen } = fakeStats(50);
+  await c.collect({ net: true });
+  const reads = seen.reads;
+  near((await c.collect({ net: true })).netDownMbps, 50);
+  near((await c.netNow()).down, 50);
+  assert.equal(seen.reads, reads);
+  c.dispose();
+});
+
+test('net: only a line that shows the speed waits for it', onWindows, async () => {
+  const { c, seen } = fakeStats(50);
+  assert.equal((await c.collect()).netDownMbps, undefined);
+  assert.equal(seen.reads, 1);
+  c.dispose();
+});
+
+test('net: a dropped connection is said, not shown as the old speed', onWindows, async () => {
+  const { c, seen } = fakeStats(50);
+  assert.equal((await c.netNow()).online, true);
+  seen.online = false;
+  await new Promise((r) => setTimeout(r, 850));
+  assert.deepEqual(await c.netNow(), { online: false, down: 0, up: 0 });
+  c.dispose();
+});

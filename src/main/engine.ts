@@ -24,6 +24,8 @@ import type { PinnedItem } from '../shared/core';
  *   'pinned'  (key)             when something was sent into the pin rotation
  *   'request-tick'              the pins changed: update the chatbox now
  *   'cleared'                   when the chatbox was emptied
+ *   'set-paused' (boolean)      when an action pauses or resumes the app
+ *   'stop-dictation'            when an action stops the dictation
  */
 export class ActionEngine extends EventEmitter {
   private osc: OscManager;
@@ -63,6 +65,21 @@ export class ActionEngine extends EventEmitter {
     return [...without, { key, text, ...(forMs ? { until: Date.now() + forMs } : {}) }];
   }
 
+  /** Pins with their own end (a scheduled message, the AFK line). They are kept
+   *  up even when sent messages aren't pinned. */
+  static isTimed(key: string): boolean {
+    return key === 'autoresponder' || key.startsWith('scheduled:');
+  }
+
+  /** The status shown as current once these pins are left. */
+  private statusAfter(left: PinnedItem[]): string {
+    const cur = `status:${this.state.currentStatusId}`;
+    const had = (this.state.pinnedItems ?? []).some((p) => p.key === cur);
+    if (!had || left.some((p) => p.key === cur)) return this.state.currentStatusId;
+    const last = [...left].reverse().find((p) => p.key.startsWith('status:'));
+    return last ? last.key.slice('status:'.length) : 'available';
+  }
+
   /** Pin it, show it now, and tell the live loop someone just sent it. */
   private pin(key: string, text: string, forMs?: number): void {
     this.setState({
@@ -71,7 +88,7 @@ export class ActionEngine extends EventEmitter {
       pinnedItems: this.upsertPin(key, text, forMs),
     });
     this.emit('pinned', key);
-    this.emit('request-tick');
+    this.emit('request-tick', { added: true });
   }
 
   /** Unpin what's in `gone`. The keep-alive re-sends the last text, so it has
@@ -81,10 +98,14 @@ export class ActionEngine extends EventEmitter {
     const next = cur.filter((p) => !gone(p));
     if (next.length === cur.length) return;
     const forget = cur.some((p) => gone(p) && p.text === this.state.lastSentText);
-    this.setState({ pinnedItems: next, ...(forget ? { lastSentText: '' } : {}) });
+    this.setState({
+      pinnedItems: next,
+      currentStatusId: this.statusAfter(next),
+      ...(forget ? { lastSentText: '' } : {}),
+    });
     // Ask the live loop to push the updated cycle out now, so unpinning
     // takes effect immediately instead of waiting up to updateIntervalSec.
-    this.emit('request-tick');
+    this.emit('request-tick', { added: false, forgot: forget });
   }
 
   /** Unpin the ones whose time is up. */
@@ -146,6 +167,8 @@ export class ActionEngine extends EventEmitter {
   async run(action: Action): Promise<ActionResult> {
     try {
       const res = await this.dispatch(action);
+      // A keep-alive repeats what is already up: nothing the user did.
+      if (action.kind === 'sendText' && action.bypassDedupe) return res;
       this.log({
         at: Date.now(),
         describe: res.describe,
@@ -182,8 +205,8 @@ export class ActionEngine extends EventEmitter {
       case 'sendText': {
         const text = this.substitute(action.text);
         if (!text.trim()) return { ok: false, error: 'empty', describe: 'Nothing to send' };
-        const pinning = settings.pinSentMessages !== false;
         const pinSlotKey = action.pinKey ?? 'manual';
+        const pinning = settings.pinSentMessages !== false || ActionEngine.isTimed(pinSlotKey);
         // PIN PATH: when pinning is enabled, adding text to the cycle is a
         // pure STATE change. It must NOT pass through the SafetyGuard (its
         // 3/sec rate limit + dedupe would silently drop rapid pins — the
@@ -200,7 +223,9 @@ export class ActionEngine extends EventEmitter {
         // One-shot path (pinning disabled, or a keep-alive resend): this
         // really is a single send, so the safety gate applies.
         const key = `send:${text}`;
-        const gate = this.safety.check(key, text, undefined, action.bypassDedupe);
+        // A keep-alive has its own pace: a long cooldown would let the text fade.
+        const cooldown = action.bypassDedupe ? 0 : undefined;
+        const gate = this.safety.check(key, text, cooldown, action.bypassDedupe);
         if (!gate.allowed)
           return { ok: false, error: gate.reason, describe: `Blocked (${gate.reason}): ${text}` };
         // A keep-alive repeats what is already up: never a sound, and never
@@ -208,14 +233,19 @@ export class ActionEngine extends EventEmitter {
         const again = action.bypassDedupe === true;
         const now = again || settings.osc.sendImmediately;
         await this.osc.sendChatbox(text, now, !again && settings.osc.playSound);
-        this.safety.commit(key, text);
+        this.safety.commit(key, text, cooldown);
         // In the keyboard it isn't up yet: nothing to keep alive.
         this.setState({ lastSentText: now ? text : '', lastSentAt: Date.now() });
         return { ok: true, describe: `Sent: ${text}` };
       }
       case 'setStatus': {
         const status = settings.statuses.find((s) => s.id === action.statusId);
+        const isNew =
+          this.state.currentStatusId !== action.statusId ||
+          (settings.pinSentMessages !== false &&
+            !this.state.pinnedItems?.some((p) => p.key === `status:${action.statusId}`));
         this.setState({ currentStatusId: action.statusId });
+        if (isNew) this.emit('status-set', action.statusId);
         // Push the status to the chatbox so the click is visible in-game.
         // Prefer the curated `text` field, but FALL BACK to icon+label so
         // older settings.json entries (or freshly-added statuses without
@@ -236,6 +266,13 @@ export class ActionEngine extends EventEmitter {
             // emit request-tick; main auto-starts the cycle loop if needed,
             // and that loop owns the actual OSC send + dedupe.
             if (pinning) {
+              if (action.replace) {
+                this.setState({
+                  pinnedItems: (this.state.pinnedItems ?? []).filter(
+                    (p) => !p.key.startsWith('status:') || p.key === pinKey,
+                  ),
+                });
+              }
               this.pin(pinKey, text);
               return { ok: true, describe: `Pinned status: ${status.label}` };
             }
@@ -263,7 +300,12 @@ export class ActionEngine extends EventEmitter {
       }
       case 'clearChatbox': {
         // The pins too, or the next update would put them straight back.
-        this.setState({ pinnedItems: [], lastSentText: '', lastSentAt: Date.now() });
+        this.setState({
+          pinnedItems: [],
+          currentStatusId: this.statusAfter([]),
+          lastSentText: '',
+          lastSentAt: Date.now(),
+        });
         await this.osc.clear();
         this.emit('cleared');
         return { ok: true, describe: 'Cleared chatbox' };
@@ -276,6 +318,14 @@ export class ActionEngine extends EventEmitter {
         this.emit('profile', action.profileId);
         return { ok: true, describe: `Switched profile → ${action.profileId}` };
       }
+      case 'setPaused': {
+        this.emit('set-paused', action.paused);
+        return { ok: true, describe: action.paused ? 'Paused' : 'Resumed' };
+      }
+      case 'stopDictation': {
+        this.emit('stop-dictation');
+        return { ok: true, describe: 'Stopped dictation' };
+      }
       case 'delay': {
         await new Promise((r) => setTimeout(r, Math.max(0, action.ms)));
         return { ok: true, describe: `Delay ${action.ms}ms` };
@@ -285,8 +335,19 @@ export class ActionEngine extends EventEmitter {
     }
   }
 
-  /** Undo last (spec §11): best-effort — re-send previous text or clear. */
+  /** Undo last (spec §11): unpin what was sent last. Without pinning: re-send
+   *  the text before it, or clear. */
   async undoLast(): Promise<ActionResult> {
+    if (this.getSettings().pinSentMessages !== false) {
+      const last = [...(this.state.pinnedItems ?? [])]
+        .reverse()
+        .find((p) => !ActionEngine.isTimed(p.key));
+      if (!last) return { ok: false, error: 'nothing', describe: 'Nothing to undo' };
+      this.removePin(last.key);
+      const describe = `Undid: ${last.text}`;
+      this.log({ at: Date.now(), describe, ok: true });
+      return { ok: true, describe };
+    }
     // Find the previous successful send before the most recent one.
     const sends = this.history.filter((h) => h.ok && h.text !== undefined);
     const prev = sends[1]; // [0] is current, [1] is the one before

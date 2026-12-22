@@ -18,7 +18,7 @@ export function StatusTab(props: {
   flash: (m: string) => void;
   /** Maison layout: a "Now cycling" card with Keep alive beside it. Needs
    *  the live flag and the chatbox preview to tell which pin is showing. */
-  lux?: { live: boolean; preview: string };
+  lux?: { live: boolean; preview: string; pinSince: number };
 }) {
   const { settings, onPersist, flash, lux } = props;
   const [state, setState] = useState<AppState | null>(null);
@@ -31,10 +31,11 @@ export function StatusTab(props: {
     };
   }, []);
 
-  const pinnedKeys = new Set((state?.pinnedItems ?? []).map((p) => p.key));
-  const pinnedStatusCount = (state?.pinnedItems ?? []).filter((p) =>
-    p.key.startsWith('status:'),
-  ).length;
+  // With the cycle off, pins are kept but not shown in VRChat.
+  const cycling = settings.pinSentMessages !== false;
+  const inCycle = cycling ? (state?.pinnedItems ?? []) : [];
+  const pinnedKeys = new Set(inCycle.map((p) => p.key));
+  const pinnedStatusCount = inCycle.filter((p) => p.key.startsWith('status:')).length;
   const statusMax = settings.pinStatusMax ?? 10;
 
   const toggleStatus = async (id: string) => {
@@ -52,7 +53,9 @@ export function StatusTab(props: {
     const ok = (r as { ok?: boolean })?.ok !== false;
     flash(
       ok
-        ? 'Status added to cycle'
+        ? cycling
+          ? 'Status added to cycle'
+          : 'Status sent once (the cycle is off)'
         : `Couldn't pin: ${(r as { error?: string })?.error ?? 'blocked'}`,
     );
   };
@@ -61,14 +64,13 @@ export function StatusTab(props: {
   const manMax = settings.pinManualMax ?? 10;
 
   const rotate = settings.pinRotate !== false;
-  const inCycle = state?.pinnedItems ?? [];
 
   const keepAliveInput = (
     <NumberField
       min={8} // the app never re-sends faster than this
-      max={60}
+      max={15} // VRChat fades the text after about 20 s
       aria-label="Re-send every (seconds)"
-      value={settings.refreshLoop.intervalSec}
+      value={Math.min(15, settings.refreshLoop.intervalSec)}
       onCommit={(intervalSec) =>
         onPersist({ ...settings, refreshLoop: { ...settings.refreshLoop, intervalSec } })
       }
@@ -100,6 +102,7 @@ export function StatusTab(props: {
             settings={settings}
             live={lux.live}
             preview={lux.preview}
+            pinSince={lux.pinSince}
             rotate={rotate}
             pinned={pinnedStatusCount}
             max={statusMax}
@@ -108,7 +111,9 @@ export function StatusTab(props: {
             <div className="st-row">
               <div className="grow">
                 <h3 className="st-h">Keep alive</h3>
-                <p className="small muted">Re-send so it never fades.</p>
+                <p className="small muted">
+                  Holds your last message while live updates are off. Live keeps itself up.
+                </p>
               </div>
               {keepAliveSwitch}
             </div>
@@ -324,7 +329,10 @@ export function StatusTab(props: {
               <div className="st-row">
                 <div className="grow">
                   <h3 className="st-h">Keep alive</h3>
-                  <p className="small muted">Re-send the last message so it never fades.</p>
+                  <p className="small muted">
+                    Holds your last message in VRChat while live updates are off. Live updates keep
+                    themselves up.
+                  </p>
                 </div>
                 <label className="inline-num">
                   {keepAliveInput}
@@ -369,11 +377,15 @@ function NowCycling(props: {
   settings: AppSettings;
   live: boolean;
   preview: string;
+  pinSince: number;
   rotate: boolean;
   pinned: number;
   max: number;
 }) {
-  const { items, settings, live, preview, rotate, pinned, max } = props;
+  const { items, settings, live, preview, pinSince, rotate, pinned, max } = props;
+  // The bar starts where the turn is, not at 0 each time the page opens.
+  const [turn, setTurn] = useState({ since: pinSince, gone: Date.now() - pinSince });
+  if (turn.since !== pinSince) setTurn({ since: pinSince, gone: Date.now() - pinSince });
   const n = items.length;
   const found = live && preview ? items.findIndex((p) => p.text && preview.includes(p.text)) : -1;
   const idx = Math.max(0, found);
@@ -407,9 +419,13 @@ function NowCycling(props: {
         </p>
         <span className="st-now-track">
           <span
-            key={`${idx}-${found}`}
+            key={`${idx}-${found}-${turn.since}`}
             className={`st-now-fill ${running ? 'run' : live && n ? 'full' : ''}`}
-            style={running ? { animationDuration: `${sec}s` } : undefined}
+            style={
+              running
+                ? { animationDuration: `${sec}s`, animationDelay: `${-Math.max(0, turn.gone)}ms` }
+                : undefined
+            }
           />
         </span>
       </div>

@@ -1,6 +1,9 @@
 // Shared type definitions used across the main and renderer processes.
 
 import type { PillSettings } from './chatboxText';
+import type { ClubQuietConfig } from './clubs';
+import type { AvatarCounter, CounterValues } from './counters';
+import type { HotkeyId } from './hotkeys';
 import type {
   QuickPhrase,
   PhraseFolder,
@@ -44,6 +47,7 @@ export type ModuleId =
   | 'weather' // Weather module (ported from VRCOSC) — Open-Meteo, no API key
   | 'battery' // PC / laptop battery percent + charging state
   | 'session' // "in VR 2h 14m" — time since VRChat.exe launched
+  | 'counters' // Avatar Counters: "booped 12x" (main/avatarCounters.ts)
   | 'ping'; // "📶 238ms" — round trip to the instance's region (main/ping.ts)
 
 export interface ModuleConfig {
@@ -114,8 +118,27 @@ export interface AppSettings {
     wakeWord: string;
     /** Match table. `match` is a substring; `actions` reuse the standard
      *  action shape (sendText / setStatus / clearChatbox / …). */
-    commands: Array<{ id: string; match: string; actions: unknown[] }>;
+    commands: Array<{
+      id: string;
+      match: string;
+      actions: unknown[];
+      /** Also run it with this shortcut (works with voice commands off). */
+      hotkey?: string;
+    }>;
   };
+
+  /** Shortcuts that work while VRChat is in front, e.g. "Ctrl+Alt+D". */
+  hotkeys?: Partial<Record<HotkeyId, string>>;
+
+  /** Quiet in Clubs: no song line and no Music Through Mic at a DJ set. */
+  clubQuiet?: ClubQuietConfig;
+
+  /** Avatar Counters. The numbers belong to main (see settingsRules.ts). */
+  avatarCounters?: AvatarCounter[];
+  counterValues?: CounterValues;
+  /** The last VRMode VRChat reported (1 = VR, 0 = desktop) and when. Only main
+   *  changes it. */
+  vrModeSeen?: { mode: number; at: number };
 
   /** ---- ChatBox Clip system (ported from VRCOSC's ChatBox animation) ----
    *  When enabled, the live loop EVALUATES clips every tick: the highest-
@@ -510,6 +533,8 @@ export interface AudioStatus {
   deafened: boolean;
   /** epoch ms of last change, for transient notifications. */
   changedAt: number;
+  /** Last change of `muted` alone, for "Unmuted". */
+  mutedAt?: number;
   /** True once VRChat has sent a mute/deafen value; until then the state
    *  above is only a default, not something VRChat reported. */
   heard?: boolean;
@@ -593,7 +618,10 @@ export interface LivePayload {
   instance: InstanceEvent | null;
   telemetry: OscTelemetry | null;
   time: string;
+  /** The chatbox text now ('' = empty). */
   preview: string;
+  /** When the pin on show got its turn (ms). */
+  pinSince: number;
 }
 
 /** Channel names for IPC between renderer and main. */
@@ -659,6 +687,18 @@ export const IPC = {
   PAUSE_UPDATE: 'pause:update', // pushed to renderer
   // ---- VRChat output-log snapshot ----
   VRCHAT_LOG_GET: 'vrchatLog:get',
+  // ---- Shortcuts ----
+  /** Which shortcuts don't work, by id: asked for, and pushed on change. */
+  HOTKEY_PROBLEMS: 'hotkeys:problems',
+  /** The window is reading a new shortcut: let the keys through to it. */
+  HOTKEY_HOLD: 'hotkeys:hold',
+  // ---- Quiet in Clubs ----
+  CLUB_STATE: 'club:state', // asked for, and pushed on change
+  // ---- Avatar Counters ----
+  COUNTERS_GET: 'counters:get',
+  COUNTERS_UPDATE: 'counters:update', // pushed to renderer
+  COUNTERS_RESET: 'counters:reset',
+  COUNTERS_HEARD: 'counters:heard',
   // ---- Settings backups ----
   BACKUPS_LIST: 'backups:list',
   BACKUPS_RESTORE: 'backups:restore',
@@ -670,6 +710,7 @@ export const IPC = {
   // ---- Whisper STT (VRCOSC port) ----
   WHISPER_PUSH_PCM: 'whisper:pushPcm',
   WHISPER_DOWNLOAD: 'whisper:download',
+  WHISPER_DOWNLOAD_STATE: 'whisper:downloadState',
   WHISPER_DOWNLOAD_EVENT: 'whisper:downloadEvent',
   // ---- Network reachability test (Quest troubleshooting) ----
   NET_PING: 'net:ping',
@@ -708,6 +749,7 @@ export const IPC = {
   MIC_MUSIC_STATUS: 'micMusic:status', // pushed to renderer
   MIC_MUSIC_GET_STATUS: 'micMusic:getStatus',
   // ---- Ping line: current reading for the feature page ----
+  NET_NOW: 'net:now',
   PING_NOW: 'ping:now',
   // ---- "What's new" after an update ----
   APP_VERSION: 'app:version',

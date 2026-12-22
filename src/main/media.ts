@@ -55,6 +55,12 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
     }
     $session = $mgr.GetCurrentSession()
+    # Windows can point at a paused video while the music plays on.
+    if ($null -ne $session -and $session.GetPlaybackInfo().PlaybackStatus.ToString() -ne 'Playing') {
+      foreach ($other in $mgr.GetSessions()) {
+        if ($other.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing') { $session = $other; break }
+      }
+    }
     if ($null -ne $session) {
       $props = Await ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
       $playback = $session.GetPlaybackInfo()
@@ -69,6 +75,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         # When the app last reported Position (Unix ms). Apps such as
         # Spotify only update it every few seconds or on seek/pause.
         positionAt = $timeline.LastUpdatedTime.ToUnixTimeMilliseconds()
+        rate     = $playback.PlaybackRate
       } | ConvertTo-Json -Compress
     }
   } catch {
@@ -95,7 +102,14 @@ type MediaRead = MediaInfo & { positionAt?: number };
  *  A timestamp that is missing, in the future or so old the song would be
  *  over is ignored and the reported position used as-is. */
 export function positionNow(
-  raw: { playing?: boolean; position?: number; duration?: number; positionAt?: number },
+  raw: {
+    playing?: boolean;
+    position?: number;
+    duration?: number;
+    positionAt?: number;
+    /** 1.5 for a sped-up video; many apps leave it out. */
+    rate?: number | null;
+  },
   now: number,
 ): { position?: number; positionAt?: number } {
   const pos =
@@ -105,7 +119,8 @@ export function positionNow(
   const dur = typeof raw.duration === 'number' && raw.duration > 0 ? raw.duration : 0;
   if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return { position: pos };
   if (!raw.playing) return { position: pos, positionAt: at };
-  const age = (now - at) / 1000;
+  const rate = typeof raw.rate === 'number' && raw.rate > 0 ? raw.rate : 1;
+  const age = ((now - at) / 1000) * rate;
   if (age < -2 || !dur || pos + age > dur + 5) return { position: pos };
   return { position: Math.min(dur, pos + Math.max(0, age)), positionAt: now };
 }

@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import type { AppSettings, SessionRecap } from '../shared/types';
+import { useKept } from './kept';
 import { durationText, recapSummary } from '../shared/recapText';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 
@@ -11,8 +12,9 @@ type Persist = (next: AppSettings) => void;
 type Sessions = { current: SessionRecap | null; history: SessionRecap[] };
 
 /** Poll the current session + history; refresh at once when one is saved. */
-function useSessions(): [Sessions, () => void] {
-  const [data, setData] = useState<Sessions>({ current: null, history: [] });
+function useSessions(): [Sessions | null, () => void] {
+  // Null until read, so it doesn't say "none yet" for a moment.
+  const [data, setData] = useKept<Sessions | null>('sessions', null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -28,7 +30,7 @@ function useSessions(): [Sessions, () => void] {
       window.clearInterval(id);
       off();
     };
-  }, [tick]);
+  }, [tick, setData]);
   return [data, () => setTick((t) => t + 1)];
 }
 
@@ -62,11 +64,11 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
 
   const [sessions] = useSessions();
   const onList = new Set(cfg.names.map((n) => n.toLowerCase()));
-  const suggestions = (sessions.current?.people ?? [])
+  const suggestions = (sessions?.current?.people ?? [])
     .filter((p) => !onList.has(p.toLowerCase()))
     .reverse();
 
-  const [result, setResult] = useState('');
+  const [result, setResult] = useKept('friends-test', '');
   const runTest = async () => {
     setResult('Sending… (a headset toast takes a few seconds)');
     await window.chatbox.friendAlertTest();
@@ -249,7 +251,7 @@ export function SessionRecapPanel(props: { settings: AppSettings; onPersist: Per
           />
         </FeatSection>
 
-        {cfg.enabled && sessions.current && (
+        {cfg.enabled && sessions?.current && (
           <FeatSection title="This session so far">
             <div className="small">{recapSummary(sessions.current)}</div>
             <RecapDetails r={sessions.current} />
@@ -257,7 +259,7 @@ export function SessionRecapPanel(props: { settings: AppSettings; onPersist: Per
         )}
 
         <FeatSection title="Past sessions" wide>
-          {sessions.history.length === 0 ? (
+          {!sessions ? null : sessions.history.length === 0 ? (
             <p className="fs-empty">
               {cfg.enabled
                 ? 'Your first recap appears here after you close VRChat.'

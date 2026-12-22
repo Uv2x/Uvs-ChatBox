@@ -10,6 +10,9 @@
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC } from '../shared/types';
+import type { ClubState } from '../shared/clubs';
+import type { HeardParam } from '../shared/counters';
+import type { HotkeyProblem } from '../shared/hotkeys';
 import type {
   SendResult,
   AppSettings,
@@ -58,10 +61,12 @@ const api = {
   pillTest: (): Promise<SendResult> => ipcRenderer.invoke(IPC.PILL_TEST),
   startLive: (): Promise<boolean> => ipcRenderer.invoke(IPC.START_LIVE),
   stopLive: (): Promise<boolean> => ipcRenderer.invoke(IPC.STOP_LIVE),
-  isLive: (): Promise<boolean> => ipcRenderer.invoke(IPC.LIVE_STATE),
-  onLiveState: (cb: (on: boolean) => void) => sub<boolean>(IPC.LIVE_STATE, cb),
+  /** When live updates started (ms), null while they're off. */
+  liveSince: (): Promise<number | null> => ipcRenderer.invoke(IPC.LIVE_STATE),
+  onLiveState: (cb: (since: number | null) => void) => sub<number | null>(IPC.LIVE_STATE, cb),
   testConnection: (): Promise<SendResult> => ipcRenderer.invoke(IPC.TEST_CONNECTION),
-  getBattery: (): Promise<BatteryStatus & { diag?: string }> => ipcRenderer.invoke(IPC.GET_BATTERY),
+  getBattery: (): Promise<BatteryStatus & { diag?: string; pending?: boolean }> =>
+    ipcRenderer.invoke(IPC.GET_BATTERY),
 
   // ---- Phase 1 automation ----
   runAction: (a: Action): Promise<ActionResult> => ipcRenderer.invoke(IPC.RUN_ACTION, a),
@@ -75,7 +80,9 @@ const api = {
 
   onLiveUpdate: (cb: (p: LivePayload) => void) => sub<LivePayload>(IPC.LIVE_UPDATE, cb),
   onStateUpdate: (cb: (s: AppState) => void) => sub<AppState>(IPC.STATE_UPDATE, cb),
+  getConn: (): Promise<ConnStatus> => ipcRenderer.invoke(IPC.CONN_UPDATE),
   onConnUpdate: (cb: (c: ConnStatus) => void) => sub<ConnStatus>(IPC.CONN_UPDATE, cb),
+  getUpdateStatus: (): Promise<UpdateStatus | null> => ipcRenderer.invoke(IPC.UPDATE_STATUS),
   onUpdateStatus: (cb: (s: UpdateStatus) => void) => sub<UpdateStatus>(IPC.UPDATE_STATUS, cb),
 
   // ---- VRCOSC-ported: Weather ----
@@ -104,10 +111,10 @@ const api = {
   discordPreview: (): Promise<{ details: string; state: string }> =>
     ipcRenderer.invoke(IPC.DISCORD_PREVIEW),
   installUpdate: (): Promise<boolean> => ipcRenderer.invoke(IPC.INSTALL_UPDATE),
-  getDiscordStatus: (): Promise<{ state: string; error: string }> =>
+  getDiscordStatus: (): Promise<{ state: string; error: string; showing: boolean }> =>
     ipcRenderer.invoke(IPC.DISCORD_GET_STATUS),
-  onDiscordStatus: (cb: (s: { state: string; error: string }) => void) =>
-    sub<{ state: string; error: string }>(IPC.DISCORD_STATUS, cb),
+  onDiscordStatus: (cb: (s: { state: string; error: string; showing: boolean }) => void) =>
+    sub<{ state: string; error: string; showing: boolean }>(IPC.DISCORD_STATUS, cb),
   questBatteryRescan: (): Promise<BatteryStatus & { diag?: string; adb?: unknown }> =>
     ipcRenderer.invoke(IPC.QUEST_BATTERY_RESCAN),
 
@@ -135,6 +142,9 @@ const api = {
   micMusicStatus: (): Promise<MicMusicStatus> => ipcRenderer.invoke(IPC.MIC_MUSIC_GET_STATUS),
   onMicMusicStatus: (cb: (s: MicMusicStatus) => void) =>
     sub<MicMusicStatus>(IPC.MIC_MUSIC_STATUS, cb),
+  /** Network speed now, in Mbps; null when it can't be read. */
+  netNow: (): Promise<{ online: boolean; down: number; up: number } | null> =>
+    ipcRenderer.invoke(IPC.NET_NOW),
   /** Current Ping-line reading: median ms (null = not answering) and what
    *  it's measured to; null when a custom host is empty or invalid. */
   pingNow: (): Promise<{ ms: number | null; label: string } | null> =>
@@ -147,6 +157,14 @@ const api = {
     ipcRenderer.invoke(IPC.WHISPER_PUSH_PCM, buf),
   whisperDownload: (modelChoice: string): Promise<{ ok: boolean; path?: string; error?: string }> =>
     ipcRenderer.invoke(IPC.WHISPER_DOWNLOAD, { modelChoice }),
+  whisperDownloadState: (): Promise<{
+    event: string;
+    model?: string;
+    got?: number;
+    total?: number;
+    path?: string;
+    message?: string;
+  } | null> => ipcRenderer.invoke(IPC.WHISPER_DOWNLOAD_STATE),
   onWhisperDownload: (
     cb: (e: {
       event: string;
@@ -204,6 +222,20 @@ const api = {
   getPaused: (): Promise<boolean> => ipcRenderer.invoke(IPC.PAUSE_GET),
   setPaused: (paused: boolean): Promise<boolean> => ipcRenderer.invoke(IPC.PAUSE_SET, paused),
   onPauseUpdate: (cb: (p: boolean) => void) => sub<boolean>(IPC.PAUSE_UPDATE, cb),
+
+  // ---- Shortcuts, Quiet in Clubs, Avatar Counters ----
+  getHotkeyProblems: (): Promise<Record<string, HotkeyProblem>> =>
+    ipcRenderer.invoke(IPC.HOTKEY_PROBLEMS),
+  onHotkeyProblems: (cb: (p: Record<string, HotkeyProblem>) => void) =>
+    sub<Record<string, HotkeyProblem>>(IPC.HOTKEY_PROBLEMS, cb),
+  holdHotkeys: (hold: boolean): Promise<void> => ipcRenderer.invoke(IPC.HOTKEY_HOLD, hold),
+  getClubState: (): Promise<ClubState> => ipcRenderer.invoke(IPC.CLUB_STATE),
+  onClubState: (cb: (s: ClubState) => void) => sub<ClubState>(IPC.CLUB_STATE, cb),
+  getCounts: (): Promise<Record<string, number>> => ipcRenderer.invoke(IPC.COUNTERS_GET),
+  onCounts: (cb: (c: Record<string, number>) => void) =>
+    sub<Record<string, number>>(IPC.COUNTERS_UPDATE, cb),
+  resetCount: (id: string): Promise<void> => ipcRenderer.invoke(IPC.COUNTERS_RESET, id),
+  heardParams: (): Promise<HeardParam[]> => ipcRenderer.invoke(IPC.COUNTERS_HEARD),
 
   // ---- VRChat output-log snapshot ----
   getVrchatLog: (): Promise<{

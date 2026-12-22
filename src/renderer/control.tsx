@@ -10,6 +10,7 @@ import type {
 } from '../shared/types';
 import { ScheduledSendsPanel } from './scheduled';
 import { sendProblem } from './sendResult';
+import { useKept } from './kept';
 
 /**
  * Control surface: connection health, profile switcher, panic switch,
@@ -40,8 +41,9 @@ export function ControlPanel(props: {
   const [state, setState] = useState<AppState | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [conn, setConn] = useState<ConnStatus | null>(null);
-  const [varName, setVarName] = useState('name');
-  const [varValue, setVarValue] = useState('');
+  const [varName, setVarName] = useKept('var-name', 'name');
+  const [varValue, setVarValue] = useKept('var-value', '');
+  const [moreOpen, setMoreOpen] = useKept('more-tools', false);
   // Global pause flag mirror. The main process owns the truth; we just
   // listen for pushed updates and show the right UI affordance.
   const [paused, setPausedState] = useState(false);
@@ -67,6 +69,7 @@ export function ControlPanel(props: {
       setState(s);
       window.chatbox.getHistory().then(setHistory);
     });
+    window.chatbox.getConn().then(setConn);
     const offConn = window.chatbox.onConnUpdate(setConn);
     return () => {
       offState();
@@ -79,16 +82,22 @@ export function ControlPanel(props: {
     flash(`Switched to ${settings.profiles.find((p) => p.id === id)?.name ?? 'profile'}`);
   };
   const undo = async () => {
-    await window.chatbox.undoLast();
-    flash('Undid last');
+    const r = await window.chatbox.undoLast();
+    flash(r.ok ? 'Undid last' : r.describe);
   };
 
   const currentStatus = settings.statuses.find((s) => s.id === state?.currentStatusId);
 
   const setVariable = async () => {
-    if (!varName.trim()) return;
-    await window.chatbox.runAction({ kind: 'setVariable', name: varName, value: varValue });
-    flash(`Set {${varName}}`);
+    // Only these can stand between { and } in a message.
+    const name = varName.trim().replace(/\W+/g, '_');
+    if (!/[a-z0-9]/i.test(name)) {
+      flash('Use letters, numbers and _ for the name');
+      return;
+    }
+    setVarName(name);
+    await window.chatbox.runAction({ kind: 'setVariable', name, value: varValue });
+    flash(`Set {${name}}`);
   };
 
   /* Profile chip picker — each profile renders as a colored chip
@@ -127,7 +136,11 @@ export function ControlPanel(props: {
     );
 
   const moreTools = (
-    <details className="ctl-more">
+    <details
+      className="ctl-more"
+      open={moreOpen}
+      onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+    >
       {lux ? (
         <summary className="ctl-more-lux">
           <Wrench size={15} strokeWidth={1.5} aria-hidden />
@@ -272,7 +285,7 @@ export function ControlPanel(props: {
           </button>
         )}
         {settings.ai?.enabled && (
-          <AiGenerateRow settings={settings} flash={flash} onUse={props.onUseText} />
+          <AiGenerateRow flash={flash} onUse={props.onUseText} status={currentStatus?.label} />
         )}
         <hr className="ctl-rule" />
         {moreTools}
@@ -320,7 +333,7 @@ export function ControlPanel(props: {
           is on, the button fires generateLine + pipes the result into the
           manual textarea (you can edit before sending) or sends directly. */}
       {settings.ai?.enabled && (
-        <AiGenerateRow settings={settings} flash={flash} onUse={props.onUseText} />
+        <AiGenerateRow flash={flash} onUse={props.onUseText} status={currentStatus?.label} />
       )}
 
       {moreTools}
@@ -336,12 +349,12 @@ export function ControlPanel(props: {
  *  Picks up music / status / world context from main so the model can
  *  reference what's actually happening. */
 function AiGenerateRow(props: {
-  settings: AppSettings;
   flash: (m: string) => void;
   /** Put the line in the message box. */
   onUse: (text: string) => void;
+  status?: string;
 }) {
-  const { settings, flash, onUse } = props;
+  const { flash, onUse, status } = props;
   const [busy, setBusy] = useState(false);
   const [last, setLast] = useState<string>('');
 
@@ -349,7 +362,6 @@ function AiGenerateRow(props: {
     setBusy(true);
     try {
       const media = await window.chatbox.getMediaNow().catch(() => null);
-      const status = settings.statuses.find((s) => s.id === settings.state?.currentStatusId)?.label;
       const r = await window.chatbox.aiGenerateLine({
         status,
         music: media && media.title ? { title: media.title, artist: media.artist || '' } : null,
@@ -388,7 +400,8 @@ function AiGenerateRow(props: {
         onClick={async () => {
           const text = await fetchLine();
           if (text) {
-            const problem = sendProblem(await window.chatbox.sendMessage(text));
+            const r = await window.chatbox.sendMessage(text).catch(() => null);
+            const problem = r ? sendProblem(r) : "Couldn't send it";
             if (problem) onUse(text); // don't lose it
             flash(problem || `Sent: ${text}`);
           }

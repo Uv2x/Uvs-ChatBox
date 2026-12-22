@@ -35,6 +35,9 @@ interface ChatboxMessage {
  *   /avatar/parameters/MuteSelf  b
  *   /avatar/parameters/Earmuffs  b   (deafen; name varies by avatar)
  */
+/** Longest a chatbox send is waited for. */
+const SEND_TIMEOUT_MS = 3000;
+
 export class OscManager extends EventEmitter {
   private client: Client | null = null;
   private server: Server | null = null;
@@ -56,7 +59,7 @@ export class OscManager extends EventEmitter {
   private listening = false;
   private listenError = '';
 
-  private audio: AudioStatus = { muted: false, deafened: false, changedAt: 0 };
+  private audio: AudioStatus = { muted: false, deafened: false, changedAt: 0, mutedAt: 0 };
 
   /** Global pause flag. When true, sendChatbox is a silent no-op so the
    *  chatbox stays empty regardless of which subsystem (live loop,
@@ -164,6 +167,11 @@ export class OscManager extends EventEmitter {
     }
   }
 
+  /** The listen port was taken by another app: is it free now? */
+  retryListen(): void {
+    if (this.server && this.listenError && !this.listening) this.startServer();
+  }
+
   private startServer(): void {
     this.closeServer();
     this.listening = false;
@@ -215,6 +223,7 @@ export class OscManager extends EventEmitter {
       this.audio.heard = true;
       if (this.audio.muted !== asBool) {
         this.audio.muted = asBool;
+        this.audio.mutedAt = Date.now();
         changed = true;
       }
     } else if (
@@ -251,7 +260,7 @@ export class OscManager extends EventEmitter {
 
   /** VRChat closed: what it last reported no longer applies. */
   resetAudio(): void {
-    this.audio = { muted: false, deafened: false, changedAt: 0, heard: false };
+    this.audio = { muted: false, deafened: false, changedAt: 0, mutedAt: 0, heard: false };
     this.emit('audio', { ...this.audio });
   }
 
@@ -355,6 +364,9 @@ export class OscManager extends EventEmitter {
         playSound,
         (err: Error | null) => (err ? reject(err) : resolve()),
       );
+      // A socket closed during the name lookup never answers, and live updates
+      // wait for this.
+      setTimeout(resolve, SEND_TIMEOUT_MS).unref();
     });
   }
 

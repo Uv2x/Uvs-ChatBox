@@ -2393,6 +2393,45 @@ body::before {
   background: rgba(255, 255, 255, 0.08);
 }
 
+/* ---- Shortcut picker, Avatar Counters ---- */
+.hk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.hk .ms-error {
+  flex-basis: 100%;
+}
+.hk .ms-error:empty {
+  display: none;
+}
+.hk-key {
+  min-width: 130px;
+}
+.hk-key.on {
+  outline: 2px solid var(--accent);
+}
+.hk-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.hk-row .hk {
+  flex: 1 1 280px;
+}
+.hk-what {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 300px;
+}
+.ctr-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 /* ---- VRCOSC-ported panels ---- */
 .vc-cmd {
   display: flex;

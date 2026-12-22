@@ -159,7 +159,7 @@ export class SpeechRecognizer extends EventEmitter {
     });
     ps.on('close', (code) => {
       log.info(`[stt] PowerShell exited code=${code}`);
-      if (this.ps !== ps && this.ps !== null) return;
+      if (this.ps !== ps) return; // stop() has already said so
       this.ps = null;
       this.stdoutBuf = '';
       this.emit('stopped');
@@ -176,6 +176,7 @@ export class SpeechRecognizer extends EventEmitter {
     }
     this.ps = null;
     this.stdoutBuf = '';
+    this.emit('stopped');
   }
 
   private handleStdout(chunk: string): void {

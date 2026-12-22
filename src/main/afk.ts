@@ -45,6 +45,8 @@ export class AfkDetector {
   /** Last time the headset was seen on the user's head; 0 = not since
    *  SteamVR came up, i.e. the sensor hasn't shown it works yet. */
   private hmdOnAt = 0;
+  /** Last time SteamVR answered. One failed look doesn't mean it's gone. */
+  private hmdSeenAt = 0;
 
   constructor(private readonly vr: VRActivityProbe) {}
 
@@ -76,7 +78,9 @@ export class AfkDetector {
   async poll(thresholdSec: number): Promise<AfkState> {
     const hmd = await this.vr.poll(); // throttled; cheap long-lived helper
     const now = Date.now();
-    if (!hmd.available) this.hmdOnAt = 0;
+    if (hmd.available) this.hmdSeenAt = now;
+    const hmdHere = hmd.available || now - this.hmdSeenAt < 30_000;
+    if (!hmdHere) this.hmdOnAt = 0;
     else if (hmd.hmdOnHead) this.hmdOnAt = now;
 
     const useVrchat = this.source !== 'idle';
@@ -86,8 +90,7 @@ export class AfkDetector {
     let awaySec = 0;
     if (this.source !== 'vrchat' && !this.remoteTarget) {
       const pcIdleSec = powerMonitor.getSystemIdleTime();
-      const inVr =
-        this.source === 'auto' && (this.vrMode === 1 || (this.vrMode !== 0 && hmd.available));
+      const inVr = this.source === 'auto' && (this.vrMode === 1 || (this.vrMode !== 0 && hmdHere));
       if (!inVr) awaySec = pcIdleSec;
       else if (this.hmdOnAt > 0) {
         awaySec = Math.min(pcIdleSec, Math.floor((now - this.hmdOnAt) / 1000));

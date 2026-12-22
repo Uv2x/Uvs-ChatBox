@@ -7,6 +7,7 @@ import { Clock, Plus } from 'lucide-react';
 import { TokenToggles } from './tokenToggles';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 import { NumberField } from './fields';
+import { useKept } from './kept';
 
 type Persist = (next: AppSettings) => void;
 
@@ -24,15 +25,17 @@ const VR_NOTIFY_DEFAULT: VrNotifyCfg = {
 export function VrNotifyPanel(props: { settings: AppSettings; onPersist: Persist }) {
   const { settings, onPersist } = props;
   const cfg = settings.vrNotifications ?? VR_NOTIFY_DEFAULT;
-  const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<string>('');
+  const [testing, setTesting] = useKept('vrnotify-testing', false);
+  const [result, setResult] = useKept('vrnotify-result', '');
   const save = (patch: Partial<VrNotifyCfg>) =>
     onPersist({ ...settings, vrNotifications: { ...cfg, ...patch } });
 
   const runTest = async () => {
     setTesting(true);
     setResult('Sending… put your headset on.');
-    const r = await window.chatbox.vrNotifyTest();
+    const r: { ok: boolean; error?: string; debug?: string } = await window.chatbox
+      .vrNotifyTest()
+      .catch((e: Error) => ({ ok: false, error: e.message }));
     setTesting(false);
     setResult(
       r.ok
@@ -394,11 +397,11 @@ export function VrOverlayPanel(props: { settings: AppSettings; onPersist: Persis
 
   const effective = chosen.length > 0 ? chosen : settings.statuses.slice(0, 6).map((s) => s.id);
   const toggleStatus = (id: string) => {
-    const has = chosen.includes(id);
-    if (has) {
-      save({ statusIds: chosen.filter((x) => x !== id) });
-    } else if (chosen.length < 6) {
-      save({ statusIds: [...chosen, id] });
+    // Start from what is shown, also when nothing was picked yet.
+    if (effective.includes(id)) {
+      save({ statusIds: effective.filter((x) => x !== id) });
+    } else if (effective.length < 6) {
+      save({ statusIds: [...effective, id] });
     }
   };
 
@@ -453,7 +456,9 @@ export function VrOverlayPanel(props: { settings: AppSettings; onPersist: Persis
                   ? 'Starting…'
                   : waiting
                     ? 'Waiting for SteamVR. It appears by itself once SteamVR is running.'
-                    : `⚠ ${state.problem || 'Not running yet'}. The app keeps trying.`}
+                    : state.problem
+                      ? `⚠ ${state.problem}. The app keeps trying.`
+                      : 'Starting…'}
             </p>
           )}
           <Field label="Where it appears">
@@ -527,14 +532,13 @@ export function VrOverlayPanel(props: { settings: AppSettings; onPersist: Persis
 
         <FeatSection title="Status buttons">
           <p className="small muted">
-            Pick up to 6 (none picked = the first 6). The panel always adds <b>Clear pins</b> and{' '}
-            <b>Dictate</b>.
+            Up to 6 (with none left, the first 6 are shown). The panel always adds <b>Clear pins</b>{' '}
+            and <b>Dictate</b>.
           </p>
           <div className="status-row" style={{ opacity: cfg.enabled ? 1 : 0.5 }}>
             {settings.statuses.map((s) => {
               const on = effective.includes(s.id);
-              const isExplicit = chosen.includes(s.id);
-              const capped = !isExplicit && chosen.length >= 6;
+              const capped = !on && effective.length >= 6;
               return (
                 <button
                   key={s.id}
@@ -597,28 +601,35 @@ function adbHint(a: QuestAdbState | null): { tone: 'ok' | 'warn' | 'muted'; msg:
 
 export function BatteryPanel(props: { settings: AppSettings; onPersist: Persist }) {
   const { settings, onPersist } = props;
-  const [devices, setDevices] = useState<BatDevice[] | null>(null);
+  const [devices, setDevices] = useKept<BatDevice[] | null>('battery-devices', null);
   const [diag, setDiag] = useState<string>('');
-  const [adb, setAdb] = useState<QuestAdbState | null>(null);
+  const [adb, setAdb] = useKept<QuestAdbState | null>('battery-adb', null);
   const [scanning, setScanning] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    let again = 0;
     const tick = async () => {
       const r = await window.chatbox.getBattery();
+      // The first reading takes a few seconds: "none" isn't known yet.
+      if (r.pending) {
+        if (!cancelled) again = window.setTimeout(tick, 1000);
+        return;
+      }
       if (!cancelled) {
         setDevices(r.available ? (r.devices as BatDevice[]) : []);
         setDiag(r.diag ?? '');
         setAdb((r.adb as QuestAdbState) ?? null);
       }
     };
-    tick();
+    void tick();
     const id = setInterval(tick, 8000);
     return () => {
       cancelled = true;
+      window.clearTimeout(again);
       clearInterval(id);
     };
-  }, []);
+  }, [setAdb, setDevices]);
 
   const icon = (k: string) =>
     k === 'hmd' ? '🥽' : k === 'controller' ? '🎮' : k === 'tracker' ? '📍' : '🔋';

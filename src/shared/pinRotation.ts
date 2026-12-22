@@ -8,6 +8,14 @@ export interface RotationOptions {
   shuffle: boolean;
 }
 
+/** Is a turn of `everyMs` that began at `since` over? A hair early counts:
+ *  timers aren't exact, and missing it by 5 ms would add a whole update. So
+ *  does a clock that was set back. */
+export function turnOver(since: number, everyMs: number, now: number): boolean {
+  const gone = now - since;
+  return gone >= everyMs - 50 || gone < 0;
+}
+
 export class PinRotation {
   private key: string | null = null;
   private index = 0;
@@ -21,6 +29,11 @@ export class PinRotation {
     this.since = now;
   }
 
+  /** When the pin on show got its turn (ms). */
+  shownSince(): number {
+    return this.since;
+  }
+
   /** The pin on show at `now`; null when nothing is pinned. Follows the pin
    *  itself, so removing another one doesn't make it jump. */
   pick(items: PinnedItem[], opts: RotationOptions, now: number): PinnedItem | null {
@@ -30,7 +43,7 @@ export class PinRotation {
       // Unpinned: whatever took its place is next.
       i = this.index % items.length;
       this.since = now;
-    } else if (items.length > 1 && now - this.since >= Math.max(2, opts.everySec) * 1000) {
+    } else if (items.length > 1 && turnOver(this.since, Math.max(2, opts.everySec) * 1000, now)) {
       // A random step of 1 to n-1 never lands on the same pin again.
       const step = opts.shuffle ? 1 + Math.floor(this.random() * (items.length - 1)) : 1;
       i = (i + step) % items.length;

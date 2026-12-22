@@ -52,7 +52,8 @@ export function alertText(here: string[], joined: string[], left: string[]): str
 }
 
 export class FriendAlerter {
-  /** Lower-cased names from the list that are in the current instance. */
+  /** Lower-cased names of everyone in the instance: someone can be put on the
+   *  list while they're here. */
   private present = new Set<string>();
   private enteredAt = 0;
   private batch = { here: [] as string[], joined: [] as string[], left: [] as string[] };
@@ -83,11 +84,11 @@ export class FriendAlerter {
   }
 
   onJoin(e: LogPlayerEvent): void {
-    const cfg = this.opts.config();
-    if (!cfg?.enabled || !isFriend(cfg.names, e.name, e.userId)) return;
     const key = e.name.trim().toLowerCase();
     if (this.present.has(key)) return;
     this.present.add(key);
+    const cfg = this.opts.config();
+    if (!cfg?.enabled || !isFriend(cfg.names, e.name, e.userId)) return;
     if (this.now() - e.at > STALE_MS) return;
     const list = e.at - this.enteredAt < ARRIVAL_MS ? this.batch.here : this.batch.joined;
     list.push(e.name.trim());
@@ -95,9 +96,9 @@ export class FriendAlerter {
   }
 
   onLeave(e: LogPlayerEvent): void {
+    if (!this.present.delete(e.name.trim().toLowerCase())) return;
     const cfg = this.opts.config();
     if (!cfg?.enabled || !isFriend(cfg.names, e.name, e.userId)) return;
-    if (!this.present.delete(e.name.trim().toLowerCase())) return;
     if (!cfg.onLeave || this.now() - e.at > STALE_MS) return;
     this.batch.left.push(e.name.trim());
     this.schedule();

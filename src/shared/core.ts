@@ -40,7 +40,8 @@ export type Action =
       /** Unpin it again after this many ms. */
       pinForMs?: number;
     }
-  | { kind: 'setStatus'; statusId: StatusId }
+  /** `replace`: instead of the other pinned statuses, not next to them. */
+  | { kind: 'setStatus'; statusId: StatusId; replace?: boolean }
   | {
       kind: 'setParameter';
       address: string;
@@ -51,6 +52,9 @@ export type Action =
   | { kind: 'clearChatbox' }
   | { kind: 'setVariable'; name: string; value: string }
   | { kind: 'switchProfile'; profileId: string }
+  /** Pause or resume everything the app sends. */
+  | { kind: 'setPaused'; paused: boolean }
+  | { kind: 'stopDictation' }
   | { kind: 'delay'; ms: number };
 
 export interface ActionResult {
