@@ -8,12 +8,6 @@ import type {
   ConnHealth,
 } from '../shared/types';
 
-const TARGET_LABEL: Record<string, string> = {
-  desktop: 'Desktop',
-  vr: 'VR',
-  both: 'Desktop + VR',
-};
-
 /** Watch-face tick marks for the Maison dial: 60 minor, 12 major (gold). */
 const DIAL_TICKS = (() => {
   let minor = '';
@@ -129,22 +123,15 @@ export interface HudLux {
   onTogglePause: () => void;
 }
 
-/** Connection hero on the Control tab: Live / Standby, address, target.
+/** Connection hero on the Control tab: Live / Standby and the address.
  *  With `lux` (the Maison theme) it becomes the watch-dial card with the
  *  facts row and the Start / Pause buttons. */
-export function LobbyHud(props: {
-  live: boolean;
-  ip: string;
-  port: number;
-  target: string;
-  lux?: HudLux;
-}) {
-  const { live, ip, port, target, lux } = props;
+export function LobbyHud(props: { live: boolean; ip: string; port: number; lux?: HudLux }) {
+  const { live, ip, port, lux } = props;
   const health = useConnHealth();
   const secs = useLiveSeconds(live && !!lux);
   const elapsed = `${pad2(Math.floor(secs / 3600))}:${pad2(Math.floor(secs / 60) % 60)}:${pad2(secs % 60)}`;
   const word = live ? 'Live' : 'Standby';
-  const targetLabel = TARGET_LABEL[target] ?? target;
 
   if (!lux) {
     return (
@@ -158,10 +145,6 @@ export function LobbyHud(props: {
           <div className="hud-line">
             Broadcasting to <b className="mono">{ip}</b> on port <b className="mono">{port}</b>
           </div>
-        </div>
-        <div className="hud-fact">
-          <p className="hud-eyebrow">Target</p>
-          <span className="hud-target">{targetLabel}</span>
         </div>
       </div>
     );
@@ -180,10 +163,6 @@ export function LobbyHud(props: {
         </p>
         <div className="hud-facts">
           <div className="hud-fact">
-            <p className="hud-eyebrow">Target</p>
-            <span className="hud-target">{targetLabel}</span>
-          </div>
-          <div className="hud-fact">
             <p className="hud-eyebrow">Listening</p>
             <span className="hud-target mono">:{lux.listenPort}</span>
           </div>
@@ -200,7 +179,7 @@ export function LobbyHud(props: {
           <span className="hud-mini-word">{word}</span>
           <span className="hud-mini-time mono">{elapsed}</span>
           <span className="hud-mini-end mono">
-            {ip}:{port} · {target}
+            {ip}:{port}
           </span>
         </div>
       </div>
@@ -234,14 +213,8 @@ export function LobbyHud(props: {
 
 /** Prism's connection card: a glass orb that wakes up while live, the
  *  address under it, and the Start / Stop button. */
-export function OrbCard(props: {
-  live: boolean;
-  ip: string;
-  port: number;
-  target: string;
-  onToggle: () => void;
-}) {
-  const { live, ip, port, target, onToggle } = props;
+export function OrbCard(props: { live: boolean; ip: string; port: number; onToggle: () => void }) {
+  const { live, ip, port, onToggle } = props;
   const health = useConnHealth();
   const secs = useLiveSeconds(live);
   const clock =
@@ -265,7 +238,6 @@ export function OrbCard(props: {
       <div className="pz-orb-side">
         <span className="pz-orb-addr mono">
           {ip} : {port}
-          <span className="pz-orb-target"> · {target}</span>
         </span>
         <button
           className={`btn pz-start ${live ? 'is-live' : ''}`}

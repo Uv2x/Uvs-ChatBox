@@ -1,9 +1,8 @@
 //  OscUdpPlugin.swift
 //
 //  Minimal send-only UDP plugin for the OSC chatbox. After `npx cap add ios`,
-//  add this file to the App target in Xcode (drag it into the App/App group,
-//  "Copy items if needed", target = App). Capacitor 6 auto-discovers the
-//  CAPBridgedPlugin — no manual registration needed.
+//  add this file to the App target in Xcode, together with the other files in
+//  this folder: MainViewController.swift registers it (see README.md).
 //
 //  JS side: registerPlugin<OscUdpPlugin>('OscUdp') in src/osc.ts.
 
@@ -33,22 +32,28 @@ public class OscUdpPlugin: CAPPlugin, CAPBridgedPlugin {
         }
 
         let conn = NWConnection(host: NWEndpoint.Host(host), port: port, using: .udp)
+        // Everything below runs on `queue`, so `done` needs no lock.
+        var done = false
+        func finish(_ error: String?) {
+            if done { return }
+            done = true
+            conn.stateUpdateHandler = nil
+            conn.cancel()
+            if let error = error { call.reject(error) } else { call.resolve() }
+        }
+        // Without Wi-Fi or the local network permission a connection waits
+        // forever and never fails.
+        queue.asyncAfter(deadline: .now() + 4) {
+            finish("no connection. Check the Wi-Fi, and allow this app under Settings > Privacy & Security > Local Network")
+        }
         conn.stateUpdateHandler = { state in
             switch state {
             case .ready:
                 conn.send(content: data, completion: .contentProcessed { err in
-                    conn.cancel()
-                    if let err = err {
-                        call.reject("send failed: \(err)")
-                    } else {
-                        call.resolve()
-                    }
+                    finish(err.map { "send failed: \($0)" })
                 })
             case .failed(let err):
-                conn.cancel()
-                call.reject("connection failed: \(err)")
-            case .cancelled:
-                break
+                finish("connection failed: \(err)")
             default:
                 break
             }

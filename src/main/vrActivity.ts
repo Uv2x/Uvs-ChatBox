@@ -20,11 +20,9 @@
 //    3 Standby               <- proximity sensor not triggered (off head)
 //    4 Idle_Timeout
 
-import { spawn } from 'child_process';
-import { promises as fs } from 'fs';
-import path from 'path';
 import log from 'electron-log';
 import { PsJsonHelper } from './psHelper';
+import { findRuntimeDir } from './steamVrPath';
 
 export interface VRActivity {
   /** True iff SteamVR was reachable and answered. */
@@ -37,76 +35,9 @@ export interface VRActivity {
   error?: string;
 }
 
-/** Re-implemented runtime dir lookup (we deleted steamvr.ts when the battery
- *  feature went away). Same registry/library-folders walk as before.
- *  Exported so the battery probe (vrBattery.ts) reuses the same finder +
- *  cache instead of duplicating the registry/library walk. */
-let cachedRuntime: string | null | undefined;
-export async function findRuntimeDir(): Promise<string | null> {
-  if (cachedRuntime !== undefined) return cachedRuntime;
-  if (process.platform !== 'win32') {
-    cachedRuntime = null;
-    return null;
-  }
-
-  const candidates: string[] = [];
-  if (process.env.OPENVR_RUNTIME) candidates.push(process.env.OPENVR_RUNTIME);
-
-  const ps = (cmd: string) =>
-    new Promise<string>((resolve) => {
-      const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
-        windowsHide: true,
-      });
-      let out = '';
-      const t = setTimeout(() => {
-        p.kill();
-        resolve('');
-      }, 3000);
-      p.stdout.on('data', (d) => (out += d.toString()));
-      p.on('error', () => {
-        clearTimeout(t);
-        resolve('');
-      });
-      p.on('close', () => {
-        clearTimeout(t);
-        resolve(out.trim());
-      });
-    });
-
-  for (const key of [
-    `HKLM:\\SOFTWARE\\WOW6432Node\\Valve\\Steam`,
-    `HKLM:\\SOFTWARE\\Valve\\Steam`,
-    `HKCU:\\SOFTWARE\\Valve\\Steam`,
-  ]) {
-    const p = await ps(`(Get-ItemProperty '${key}' -ErrorAction SilentlyContinue).InstallPath`);
-    if (p) candidates.push(path.join(p, 'steamapps', 'common', 'SteamVR'));
-  }
-  candidates.push(
-    'C:\\Program Files (x86)\\Steam\\steamapps\\common\\SteamVR',
-    'C:\\Program Files\\Steam\\steamapps\\common\\SteamVR',
-    'D:\\Steam\\steamapps\\common\\SteamVR',
-    'D:\\SteamLibrary\\steamapps\\common\\SteamVR',
-    'E:\\Steam\\steamapps\\common\\SteamVR',
-    'E:\\SteamLibrary\\steamapps\\common\\SteamVR',
-  );
-
-  const seen = new Set<string>();
-  for (const root of candidates) {
-    if (!root) continue;
-    const dll = path.join(root, 'bin', 'win64', 'openvr_api.dll');
-    if (seen.has(dll)) continue;
-    seen.add(dll);
-    try {
-      await fs.access(dll);
-      cachedRuntime = path.dirname(dll);
-      return cachedRuntime;
-    } catch {
-      /* try next */
-    }
-  }
-  cachedRuntime = null;
-  return null;
-}
+// The finder lives in steamVrPath.ts; re-exported because the overlay, toasts,
+// battery probe and health check all import it from here.
+export { findRuntimeDir };
 
 const CS_SOURCE = String.raw`
 using System;
@@ -133,9 +64,11 @@ public static class UvVrAct {
 
   // One request per stdin line (the SteamVR runtime dir) -> one JSON line.
   // "QUIT" or EOF (the app exited) ends the loop.
+  // Read as UTF-8: Console.In would garble a non-English folder name.
   public static void Run() {
+    var input = new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false));
     string line;
-    while ((line = Console.In.ReadLine()) != null) {
+    while ((line = input.ReadLine()) != null) {
       if (line == "QUIT") break;
       string json;
       try { json = Read(line.Trim()); }

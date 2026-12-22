@@ -39,7 +39,15 @@ function useDraft<T extends string | number>(
   useEffect(() => {
     latest.current = commit;
   });
-  useEffect(() => () => latest.current(), []);
+  useEffect(() => {
+    // Closing the window doesn't leave the box first.
+    const save = () => latest.current();
+    window.addEventListener('beforeunload', save);
+    return () => {
+      window.removeEventListener('beforeunload', save);
+      save();
+    };
+  }, []);
 
   return {
     text: draft ?? String(saved),

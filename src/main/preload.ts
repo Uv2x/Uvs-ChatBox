@@ -11,6 +11,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC } from '../shared/types';
 import type {
+  SendResult,
   AppSettings,
   BatteryStatus,
   Action,
@@ -51,12 +52,15 @@ const api = {
   resetSettings: (): Promise<AppSettings> => ipcRenderer.invoke(IPC.RESET_SETTINGS),
   /** Settings the main process changed itself (profile, import, restore). */
   onSettingsUpdate: (cb: (s: AppSettings) => void): (() => void) => sub(IPC.SETTINGS_UPDATE, cb),
-  sendMessage: (text: string): Promise<boolean> => ipcRenderer.invoke(IPC.SEND_MESSAGE, text),
+  sendMessage: (text: string): Promise<SendResult> => ipcRenderer.invoke(IPC.SEND_MESSAGE, text),
   setTyping: (typing: boolean): Promise<boolean> => ipcRenderer.invoke(IPC.SET_TYPING, typing),
   clearChatbox: (): Promise<boolean> => ipcRenderer.invoke(IPC.CLEAR_CHATBOX),
+  pillTest: (): Promise<SendResult> => ipcRenderer.invoke(IPC.PILL_TEST),
   startLive: (): Promise<boolean> => ipcRenderer.invoke(IPC.START_LIVE),
   stopLive: (): Promise<boolean> => ipcRenderer.invoke(IPC.STOP_LIVE),
-  testConnection: (): Promise<boolean> => ipcRenderer.invoke(IPC.TEST_CONNECTION),
+  isLive: (): Promise<boolean> => ipcRenderer.invoke(IPC.LIVE_STATE),
+  onLiveState: (cb: (on: boolean) => void) => sub<boolean>(IPC.LIVE_STATE, cb),
+  testConnection: (): Promise<SendResult> => ipcRenderer.invoke(IPC.TEST_CONNECTION),
   getBattery: (): Promise<BatteryStatus & { diag?: string }> => ipcRenderer.invoke(IPC.GET_BATTERY),
 
   // ---- Phase 1 automation ----
@@ -92,6 +96,8 @@ const api = {
     ipcRenderer.invoke(IPC.NET_PING, { ip }),
   vrNotifyTest: (): Promise<{ ok: boolean; error?: string; debug?: string }> =>
     ipcRenderer.invoke(IPC.VR_NOTIFY_TEST),
+  vrOverlayStatus: (): Promise<{ ready: boolean; starting: boolean; problem: string }> =>
+    ipcRenderer.invoke(IPC.VR_OVERLAY_STATUS),
   getLyricsStatus: (): Promise<{ available: boolean; error: string; retryInSec: number }> =>
     ipcRenderer.invoke(IPC.LYRICS_STATUS),
   systemCheck: (): Promise<HealthCheck[]> => ipcRenderer.invoke(IPC.SYSTEM_CHECK),

@@ -38,14 +38,21 @@ import { SafetyGuard } from './safety';
 import { ActionEngine } from './engine';
 import { AutoResponder } from './autoresponder';
 import { SpeechRecognizer } from './stt';
-import { LyricsService } from './lyrics';
+import { LyricsService, type LyricsTrack } from './lyrics';
+import { LyricTranslator, translateText } from './translate';
 import { VRActivityProbe } from './vrActivity';
-import { VrchatLog, type LogPlayerEvent, type LogWorldEvent } from './vrchatLog';
+import {
+  EMPTY_LOG,
+  VrchatLog,
+  type LogPlayerEvent,
+  type LogWorldEvent,
+  type VrchatLogSnapshot,
+} from './vrchatLog';
 import { VrchatProcessWatcher } from './vrchatWatch';
 // One shared "is SteamVR up?" check (cached 15 s): a headset toast while
 // it's closed would launch SteamVR.
 import { VRNotifier, steamVrRunning } from './vrNotify';
-import { SessionRecorder, SessionHistory, recapNotifyText } from './sessionRecap';
+import { SessionRecorder, SessionHistory, mergeRecap, recapNotifyText } from './sessionRecap';
 import { FriendAlerter } from './friendAlerts';
 import { MotionDetector } from './motion';
 // Music through my mic: captures Spotify on its own and streams it to the
@@ -57,7 +64,10 @@ import { OverlayService, type OverlayButton } from './overlay';
 import { DiscordPresence, fillDiscordTemplate } from './discord';
 import { runSystemCheck } from './health';
 import { AiClient } from './ai';
-import type { FontStyle } from './fontTransformer';
+import type { FontStyle } from '../shared/fontTransformer';
+import { pillWay } from '../shared/chatboxText';
+import { PinRotation } from '../shared/pinRotation';
+import { SCHEDULE_SHOW_MS, nextDue } from '../shared/schedule';
 import { WeatherProvider } from './weather';
 import { VoiceCommandMatcher } from './voiceCommands';
 import { WhisperRecognizer } from './whisperStt';
@@ -65,6 +75,8 @@ import { WhisperDownloader } from './whisperDownloader';
 import { toRomaji, hasKana } from './romaji';
 import { IPC } from '../shared/types';
 import type {
+  ActionResult,
+  SendResult,
   AppSettings,
   AudioStatus,
   AfkState,
@@ -72,6 +84,7 @@ import type {
   AppState,
   ConnStatus,
   UpdateStatus,
+  MediaInfo,
   MotionLive,
   MotionMove,
   MotionPush,
@@ -132,7 +145,7 @@ let lastPing: PingReading | null = null;
  *  log in region mode (the log reader runs whenever this line is on), else
  *  the internet / custom target. */
 function currentPingTarget(s: AppSettings) {
-  const snap = vrchatLog.getSnapshot();
+  const snap = logSnapshot();
   return pingTarget(s.ping, snap.inWorld ? snap.region : '');
 }
 // VRChat.exe process watcher — powers "auto-start with VRChat" and the
@@ -173,11 +186,13 @@ async function pruneMotionSounds(s: AppSettings): Promise<void> {
   for (const c of ms?.custom ?? []) if (c.sound?.file) keep.add(c.sound.file);
   try {
     for (const name of await fsp.readdir(motionDir())) {
-      if (MOTION_FILE_RE.test(name) && !keep.has(name))
-        await fsp.unlink(path.join(motionDir(), name));
+      if (!MOTION_FILE_RE.test(name) || keep.has(name)) continue;
+      // Restoring a backup brings back its sounds only if they're still here.
+      if (await store.keptFilesMention(name)) continue;
+      await fsp.unlink(path.join(motionDir(), name));
     }
   } catch {
-    /* folder not created yet */
+    /* folder not created yet, or a backup couldn't be read: keep them all */
   }
 }
 // SteamVR dashboard control overlay. `native/` holds the C# sources — in a
@@ -196,6 +211,7 @@ let lastNotifiedStatusId: string | null = null;
 // VR-battery devices we've already warned about (by name), re-armed when the
 // device climbs back above the threshold — avoids spamming every tick.
 const lowBatteryWarned = new Set<string>();
+let lowBatteryTimer: NodeJS.Timeout | null = null;
 // Anthropic / Claude client. Reads its config (api key, model, persona,
 // per-feature toggles) lazily via a getter so the user can change it in
 // Settings without restarting the app.
@@ -217,10 +233,8 @@ let secondaryCycleIndex = 0;
 let secondaryCycleLastAdvance = 0;
 // Pinned-status rotation. When more than one item is pinned (statuses,
 // phrases, manual), they ROTATE one at a time instead of stacking as
-// separate chatbox lines. This index advances on its own clock and wraps
-// around the pinned list.
-let pinRotateIndex = 0;
-let pinRotateLastAdvance = 0;
+// separate chatbox lines, on their own clock. A new one is shown first.
+const pinRotation = new PinRotation();
 
 /** Returns the chatbox lines to show for the currently-pinned items.
  *  - Rotation ON (default) + 2+ pins → returns just ONE pin, advancing on
@@ -229,7 +243,8 @@ let pinRotateLastAdvance = 0;
  *  Shared by the main live loop and the lyric fast-path so they agree. */
 function getPinnedTexts(settings: AppSettings): string[] {
   if (settings.pinSentMessages === false) return [];
-  const items = engine?.getState().pinnedItems ?? [];
+  const now = Date.now();
+  const items = (engine?.getState().pinnedItems ?? []).filter((p) => !p.until || p.until > now);
   if (items.length === 0) return [];
 
   const rotate = settings.pinRotate !== false; // default ON
@@ -237,25 +252,11 @@ function getPinnedTexts(settings: AppSettings): string[] {
     return items.map((p) => p.text);
   }
 
-  // Advance the rotation index on its own interval.
-  const intervalMs = Math.max(2, settings.pinRotateSec ?? 5) * 1000;
-  const now = Date.now();
-  if (now - pinRotateLastAdvance >= intervalMs) {
-    if (settings.pinShuffle && items.length > 1) {
-      // Random pick that avoids repeating the immediately-previous item, so
-      // shuffle never shows the same pin twice in a row (which would look
-      // like rotation broke).
-      let next = pinRotateIndex;
-      while (next === pinRotateIndex) {
-        next = Math.floor(Math.random() * items.length);
-      }
-      pinRotateIndex = next;
-    } else {
-      pinRotateIndex = (pinRotateIndex + 1) % items.length;
-    }
-    pinRotateLastAdvance = now;
-  }
-  const pick = items[pinRotateIndex % items.length];
+  const pick = pinRotation.pick(
+    items,
+    { everySec: settings.pinRotateSec ?? 5, shuffle: settings.pinShuffle === true },
+    now,
+  );
   return pick ? [pick.text] : [];
 }
 // Wall-clock anchor used to estimate the current playback position between
@@ -272,11 +273,15 @@ let lyricsLastTrackKey = '';
 // gives near-instant lyric sync without spamming OSC — sends happen on line
 // change, which is naturally spaced a few seconds apart.
 let lyricFastTimer: NodeJS.Timeout | null = null;
+let lyricTickBusy = false;
 let lastSentLyricLine: string | null = null;
 // Lyric-translation cache: original line -> translated line. Bounded so a
 // long session doesn't grow unbounded; lyric lines repeat (choruses) so the
 // hit rate is high. Avoids re-hitting the translate gateway every 500ms tick.
-const lyricTranslateCache = new Map<string, string>();
+const lyricTranslator = new LyricTranslator(translateText, (line) => {
+  // Still being sung: show it now that it has its translation.
+  if (line === lastSentLyricLine) refreshLiveSoon(0);
+});
 // Edge-trigger guard for scheduled-status firing: remember the last "HH:MM"
 // we acted on so the once-per-minute tick fires each entry exactly once.
 let lastScheduledStatusMinute = '';
@@ -296,7 +301,7 @@ const KEEP_ALIVE_MS = 15_000;
 // Cached compose inputs so the fast path can recompose the chatbox without
 // re-polling media / stats (those are expensive PowerShell spawns). Refreshed
 // every main-loop tick by gatherAndSend.
-let lastMedia: import('../shared/types').MediaInfo | null = null;
+let lastMedia: MediaInfo | null = null;
 let lastStats: import('../shared/types').SystemStats | null = null;
 const store = new SettingsStore();
 const stt = new SpeechRecognizer();
@@ -314,6 +319,8 @@ let liveTimer: NodeJS.Timeout | null = null;
 // When false but the loop is running, it was auto-started just to rotate
 // pinned items — so it auto-stops once the last pin is removed.
 let explicitLive = false;
+// Someone just sent something: the next chatbox update may play the sound.
+let soundWanted = false;
 // Re-entrancy guard for gatherAndSend. Without it, a request-tick fired
 // while a scheduled tick is mid-await (e.g. media.collect() spawning
 // PowerShell) lets two composes race to OSC with different content — that's
@@ -364,7 +371,7 @@ const isDev = !!devServerUrl;
 const isFirstCopy = app.requestSingleInstanceLock();
 if (isFirstCopy) {
   app.on('second-instance', () => {
-    if (app.isReady()) showWindow();
+    if (engine) showWindow(); // else still starting: the window is on its way
   });
 } else {
   log.info('[startup] already running: showing that window instead');
@@ -424,6 +431,10 @@ function createWindow(): void {
     });
   }
   // Surface load failures (e.g. file:// path wrong) instead of a silent blank window.
+  win.webContents.on('did-finish-load', () => {
+    shownZoom = null; // a loaded page starts with whatever zoom Chromium kept
+    applyWindowModes(store.get());
+  });
   win.webContents.on('did-fail-load', (_e, code, desc, url) => {
     console.error(`[main] did-fail-load (${code}) ${desc} url=${url}`);
   });
@@ -437,6 +448,9 @@ function createWindow(): void {
     if (s.ui?.closeToTray !== false && tray) {
       e.preventDefault();
       win?.hide();
+    } else if (cutsVoice()) {
+      e.preventDefault();
+      void quitApp();
     }
   });
   win.on('closed', () => {
@@ -528,45 +542,34 @@ function rebuildTrayMenu(): void {
           // Explicit user start — keep the loop running even with no pins.
           startLive(store.get(), true);
         }
-        rebuildTrayMenu();
       },
     },
     { type: 'separator' },
     {
       label: 'Quit',
-      click: () => {
-        isQuitting = true;
-        app.quit();
-      },
+      click: () => void quitApp(),
     },
   ]);
   tray.setContextMenu(menu);
 }
+
+const VR_ZOOM = 1.2;
+let shownZoom: number | null = null;
 
 /** Apply runtime window modes that don't require a relaunch (spec §1/§9). */
 function applyWindowModes(s: AppSettings): void {
   if (!win) return;
   // Always-on-top for VR/compact so the box floats over other windows.
   win.setAlwaysOnTop(s.ui.launchMode === 'vr' || s.ui.compact);
+  // VR layout: everything bigger, to be read inside the headset.
+  const zoom = s.ui.launchMode === 'vr' ? VR_ZOOM : 1;
+  if (zoom !== shownZoom) win.webContents.setZoomFactor(zoom);
+  shownZoom = zoom;
   // Compact resize (only shrink if currently larger).
   if (s.ui.compact) {
     const [w] = win.getSize();
     if (w !== undefined && w > 560) win.setSize(480, 640);
   }
-}
-
-/**
- * Honor desktop/vr/both routing.
- *
- * VRChat's chatbox OSC protocol doesn't distinguish desktop/VR receivers —
- * there's a single endpoint per VRChat instance. So this function returns
- * true whenever the user has chosen *any* valid target. It exists as the
- * single gate the live loop calls before sending, so we can extend routing
- * (e.g. cross-machine VR endpoints) without touching gatherAndSend.
- */
-function shouldSend(settings: AppSettings): boolean {
-  const t = settings.osc.target;
-  return t === 'desktop' || t === 'vr' || t === 'both';
 }
 
 /** True when the OSC target is a REMOTE host (a standalone Quest on the LAN),
@@ -596,33 +599,11 @@ function pingHost(ip: string): Promise<{ reachable: boolean; ms: number | null; 
   });
 }
 
-/** Translate `text` to `targetLang` via the free Google gateway. Returns the
- *  translation, or null on any failure (caller falls back to the original).
- *  Shared by the manual-send auto-translate IPC and the lyric enrichment. */
-async function translateText(text: string, targetLang: string): Promise<string | null> {
-  const t = text.trim();
-  if (!t) return null;
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(t)}`;
-    const r = await fetch(url, { headers: { 'User-Agent': 'uvs-chatbox/1.0' } });
-    if (!r.ok) return null;
-    const j = (await r.json()) as unknown;
-    const segs = Array.isArray((j as unknown[])?.[0]) ? (j as string[][][])[0] : null;
-    if (!segs) return null;
-    const out = segs
-      .map((seg) => seg?.[0] ?? '')
-      .join('')
-      .trim();
-    return out || null;
-  } catch {
-    return null;
-  }
-}
-
 /** Enrich a raw lyric line with optional romaji + translation lines per the
- *  liveLyrics settings. Returns a possibly multi-line string. Romaji is
- *  synchronous; translation is cached so the 500ms lyric tick stays cheap. */
-async function enrichLyric(line: string, settings: AppSettings): Promise<string> {
+ *  liveLyrics settings. Returns a possibly multi-line string. A translation
+ *  that isn't ready within `waitMs` is left out: the chatbox never waits for
+ *  a slow translator, and the next update picks it up. */
+async function enrichLyric(line: string, settings: AppSettings, waitMs = 600): Promise<string> {
   const cfg = settings.liveLyrics;
   if (!cfg || (!cfg.romaji && !cfg.translate)) return line;
   const parts = [line];
@@ -631,18 +612,18 @@ async function enrichLyric(line: string, settings: AppSettings): Promise<string>
     if (r && r !== line) parts.push(r);
   }
   if (cfg.translate) {
-    const lang = cfg.translateLang || 'en';
-    const cacheKey = `${lang}::${line}`;
-    let tr = lyricTranslateCache.get(cacheKey);
-    if (tr === undefined) {
-      tr = (await translateText(line, lang)) ?? '';
-      // Bound the cache.
-      if (lyricTranslateCache.size > 300) lyricTranslateCache.clear();
-      lyricTranslateCache.set(cacheKey, tr);
-    }
+    const tr = await lyricTranslator.get(line, cfg.translateLang || 'en', waitMs);
     if (tr && tr.toLowerCase() !== line.toLowerCase()) parts.push(tr);
   }
   return parts.join('\n');
+}
+
+/** Translate the next lyric line ahead of time, so it's ready when sung. */
+function prefetchNextLyric(track: LyricsTrack, posSec: number, settings: AppSettings): void {
+  const cfg = settings.liveLyrics;
+  if (!cfg?.translate) return;
+  const next = track.synced.find((l) => l.atSec > posSec && l.text);
+  if (next) lyricTranslator.prefetch(next.text, cfg.translateLang || 'en');
 }
 
 function moduleEnabled(settings: AppSettings, id: string): boolean {
@@ -679,6 +660,44 @@ function sourcesWanted(settings: AppSettings) {
   };
 }
 
+/** Your voice reaches VRChat through this app and the virtual cable. */
+function usesCable(s: AppSettings): boolean {
+  const sounds = s.motionSounds;
+  return s.micMusic?.enabled === true || (sounds?.enabled === true && sounds.route === 'mic');
+}
+
+/** Would quitting now silence the user in VRChat? */
+function cutsVoice(): boolean {
+  return usesCable(store.get()) && vrchatWatch.isRunning();
+}
+
+let askingToQuit = false;
+
+/** The user wants to quit: warn first if that cuts their voice in VRChat. */
+async function quitApp(): Promise<void> {
+  if (askingToQuit) return;
+  askingToQuit = true;
+  const quit = !cutsVoice() || (await okToCutVoice().catch(() => true));
+  askingToQuit = false;
+  if (!quit) return;
+  isQuitting = true;
+  app.quit();
+}
+
+async function okToCutVoice(): Promise<boolean> {
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    title: "Uv's Chat Box",
+    message: 'VRChat hears your mic through this app.',
+    detail:
+      "If you quit, nobody in VRChat can hear you until you pick your real microphone in VRChat's audio settings. (Not using the cable as your mic in VRChat? Then just quit.)",
+    buttons: ['Quit', 'Keep running'],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  return response === 0;
+}
+
 function reconfigureVrchatWatch(settings: AppSettings): void {
   const needed =
     settings.autoStartWithVrchat === true ||
@@ -686,9 +705,28 @@ function reconfigureVrchatWatch(settings: AppSettings): void {
     moduleEnabled(settings, 'afk') ||
     settings.autoResponder?.enabled === true ||
     settings.discord?.enabled === true || // {session} + the elapsed timer
+    settings.motionSounds?.enabled === true || // VRChat closing mid-walk stops the loop
+    vrchatLogNeeded(settings) || // the world is only true while VRChat runs
+    usesCable(settings) || // warn on quit while VRChat listens to the cable
     settings.sessionRecap?.enabled === true; // a session ends when VRChat closes
   if (needed) vrchatWatch.start();
   else vrchatWatch.stop();
+  // Switched on while VRChat is already open and being watched for another
+  // feature: there is no "started" to wait for.
+  const on = settings.autoStartWithVrchat === true;
+  if (on && !autoStartWasOn && vrchatWatch.isRunning()) autoStartLive();
+  autoStartWasOn = on;
+}
+
+let autoStartWasOn = false;
+
+/** VRChat is open: start live updates, if the user wants that. */
+function autoStartLive(): void {
+  // A loop that only rotates pins (started by itself) is taken over.
+  if (store.get().autoStartWithVrchat !== true || (liveTimer && explicitLive)) return;
+  log.info('[vrchatWatch] VRChat is running — auto-starting live updates');
+  liveAutoStartedByVrchat = true;
+  startLive(store.get(), true);
 }
 
 // ---- Session recap + friend alerts -------------------------------------
@@ -739,7 +777,7 @@ async function finishSession(startedAt: number | null): Promise<void> {
 
 /** The session in progress, when VRChat is running and anything happened. */
 function currentSession(): import('../shared/types').SessionRecap | null {
-  const live = vrchatWatch.isRunning() || vrchatLog.getSnapshot().inWorld;
+  const live = vrchatWatch.isRunning() || logSnapshot().inWorld;
   if (!live || !sessionRecorder.hasData()) return null;
   return sessionRecorder.snapshot(vrchatWatch.runningSince(), Date.now());
 }
@@ -751,6 +789,21 @@ async function sampleSessionSong(): Promise<void> {
   if (!s.sessionRecap?.enabled || !vrchatWatch.isRunning()) return;
   const m = liveTimer && moduleEnabled(s, 'media') ? lastMedia : await media.collect();
   if (m?.playing && m.title) sessionRecorder.onSong(m.title, m.artist);
+  if (Date.now() - sessionSavedAt > 5 * 60_000) await saveSessionSoFar();
+}
+
+let sessionSavedAt = 0;
+let sessionSaving: Promise<void> = Promise.resolve();
+
+/** This app may be closed before VRChat is. What was noted so far is kept, and
+ *  completed under the same id if the app comes back in time. */
+async function saveSessionSoFar(): Promise<void> {
+  if (!store.get().sessionRecap?.enabled || !vrchatWatch.isRunning()) return;
+  const so = currentSession();
+  if (!so?.worlds.length) return;
+  sessionSavedAt = Date.now();
+  sessionSaving = sessionHistory.add(so);
+  await sessionSaving;
 }
 
 // ---- SteamVR overlay control panel -------------------------------------
@@ -849,6 +902,12 @@ function sessionMinutesStr(startMs: number): string {
 /** Discord tokens that read VRChat's output log. */
 const DISCORD_LOG_TOKENS = /\{(world|instanceType|players)\}/;
 
+/** What VRChat's log says, unless VRChat is closed: after a crash the log still
+ *  ends in the last world. */
+function logSnapshot(): VrchatLogSnapshot {
+  return vrchatWatch.isClosed() ? { ...EMPTY_LOG } : vrchatLog.getSnapshot();
+}
+
 /** The VRChat log reader runs when its own setting is on — or when Discord
  *  presence shows world / instance / player tokens, which would otherwise
  *  always come out empty. */
@@ -859,7 +918,8 @@ function vrchatLogNeeded(s: AppSettings): boolean {
     s.sessionRecap?.enabled === true ||
     (sourcesWanted(s).ping && (s.ping?.mode ?? 'region') === 'region') ||
     sourcesWanted(s).vrchat ||
-    (s.friendAlerts?.enabled === true && s.friendAlerts.names.length > 0) ||
+    // Also with no friend picked yet: the page suggests who you met.
+    s.friendAlerts?.enabled === true ||
     (d?.enabled === true && DISCORD_LOG_TOKENS.test(`${d.details ?? ''} ${d.state ?? ''}`))
   );
 }
@@ -870,7 +930,7 @@ function discordSubstitute(
   settings: AppSettings,
   song: import('../shared/types').MediaInfo | null,
 ): string {
-  const snap = vrchatLogNeeded(settings) ? vrchatLog.getSnapshot() : null;
+  const snap = vrchatLogNeeded(settings) ? logSnapshot() : null;
   const st = settings.statuses.find((s) => s.id === engine?.getState().currentStatusId);
   const since = vrchatWatch.runningSince();
   const vals: Record<string, string> = {
@@ -909,6 +969,11 @@ async function discordLines(settings: AppSettings): Promise<{ details: string; s
 async function pushDiscord(settings: AppSettings): Promise<void> {
   const d = settings.discord;
   if (!d?.enabled) return;
+  // VRChat closed: nothing to show. (A standalone Quest plays without it.)
+  if (vrchatWatch.isClosed() && !isRemoteHost(settings.osc.ip)) {
+    discord.setActivity(null);
+    return;
+  }
   const since = vrchatWatch.runningSince();
   const lines = await discordLines(settings);
   discord.setActivity({
@@ -1017,6 +1082,129 @@ function currentTzIndex(settings: AppSettings): number {
   return Math.floor(Date.now() / cycleMs) % n;
 }
 
+/** Send the live text. Noted as sent before it is: the main loop and the
+ *  lyric fast path can get here at the same moment with the same line. */
+async function sendLive(text: string, settings: AppSettings): Promise<void> {
+  lastChatboxSent = text;
+  lastChatboxSentAt = Date.now();
+  // The sound is for something just sent, not for every update.
+  const playSound = soundWanted && settings.osc.playSound;
+  soundWanted = false;
+  try {
+    // Always straight to the chatbox: `false` opens VRChat's keyboard, which
+    // an automatic update must never do.
+    await osc.sendChatbox(text, true, playSound);
+  } catch (e) {
+    if (lastChatboxSent === text) lastChatboxSent = '';
+    throw e;
+  }
+}
+
+/** The song's lyrics, or null when they aren't here within 1.5 s. A slow
+ *  lookup keeps going, and a later update picks the lyrics up. */
+function lyricsFor(m: MediaInfo): Promise<LyricsTrack | null> {
+  return Promise.race([
+    lyricsService.fetch(
+      m.artist || 'Unknown',
+      m.title,
+      typeof m.duration === 'number' ? m.duration : null,
+    ),
+    new Promise<null>((r) => setTimeout(() => r(null), 1500)),
+  ]);
+}
+
+const songKey = (m: MediaInfo): string => `${m.artist}::${m.title}`;
+
+/** Where the song is right now, in seconds: the anchor the main loop keeps,
+ *  moved on by the clock. */
+function playbackPos(m: MediaInfo): number {
+  const pos = lyricsPositionBase + (Date.now() - lyricsPositionAt) / 1000;
+  return typeof m.duration === 'number' && m.duration > 0 ? Math.min(pos, m.duration) : pos;
+}
+
+/** Remember where the song is, to work out its position between reads.
+ *  Done whenever music plays (not just with lyrics on), because both the
+ *  {bar}/{time} tokens and the lyric line need it. Many apps (Spotify) only
+ *  report their position every few seconds. */
+function anchorPosition(m: MediaInfo | null): void {
+  if (!m || !m.playing || !m.title) return;
+  const key = songKey(m);
+  const reportedPos = typeof m.position === 'number' ? m.position : 0;
+  const now = Date.now();
+  const estimate = lyricsPositionBase + (now - lyricsPositionAt) / 1000;
+  if (key !== lyricsLastTrackKey) {
+    lyricsLastTrackKey = key;
+    lyricsPositionBase = reportedPos;
+    lyricsPositionAt = now;
+  } else if (
+    typeof m.positionAt === 'number' ||
+    reportedPos > lyricsPositionBase + 0.5 ||
+    reportedPos < estimate - 5
+  ) {
+    // A timestamped position (media.ts already advanced it to now) is
+    // always the best answer. Without one: forward = a fresher position;
+    // well behind the estimate = a seek back or the song repeating
+    // (small lags are just a slow-reporting app).
+    lyricsPositionBase = reportedPos;
+    lyricsPositionAt = now;
+  }
+}
+
+/** Between two updates: paused, resumed, skipped or jumped? The lyrics follow
+ *  right away instead of singing on until the next update. */
+async function watchPlayback(): Promise<void> {
+  const before = lastMedia;
+  const m = await media.collect();
+  // Nothing playing, or the live loop has read it meanwhile.
+  if (!liveTimer || lastMedia !== before || !m?.title) return;
+  const same = before && songKey(before) === songKey(m) && before.playing === m.playing;
+  lastMedia = m;
+  anchorPosition(m);
+  if (!same) refreshLiveSoon(0);
+}
+
+const lowBatteryWanted = (s: AppSettings): boolean =>
+  s.vrNotifications?.enabled === true && s.vrNotifications.onLowBattery;
+
+/** VR low-battery toast: warn once per device when it drops below the
+ *  threshold (and isn't charging); re-arm when it climbs back above so a
+ *  device hovering at the line doesn't spam. PCVR devices only. */
+function warnLowBattery(
+  battery: import('../shared/types').BatteryStatus,
+  settings: AppSettings,
+): void {
+  if (!battery.available) return;
+  const pct = settings.vrNotifications?.lowBatteryPct ?? 20;
+  for (const d of battery.devices) {
+    // VR devices only: the laptop-battery fallback ("PC") isn't what this
+    // setting is about.
+    if (d.kind === 'other') continue;
+    if (d.percent <= pct && !d.charging) {
+      if (!lowBatteryWarned.has(d.name)) {
+        lowBatteryWarned.add(d.name);
+        // Queued, so a toast already on screen doesn't swallow it; if it
+        // still couldn't show (SteamVR closed), try again next update.
+        void vrNotifier
+          .notify(`🔋 ${d.name} battery ${d.percent}%`, {
+            holdMs: (settings.vrNotifications?.durationSec ?? 6) * 1000,
+            queue: true,
+          })
+          .then((r) => {
+            if (!r.ok) lowBatteryWarned.delete(d.name);
+          });
+      }
+    } else if (d.percent > pct + 5 || d.charging) {
+      lowBatteryWarned.delete(d.name); // re-arm past a hysteresis gap
+    }
+  }
+}
+
+/** The alert has to come with live updates off too. */
+async function checkLowBattery(): Promise<void> {
+  if (!lowBatteryWanted(store.get()) || !(await steamVrRunning())) return;
+  warnLowBattery(await batterySvc.collect(), store.get());
+}
+
 async function gatherAndSendInner(settings: AppSettings): Promise<void> {
   const want = sourcesWanted(settings);
   tzIndex = currentTzIndex(settings);
@@ -1034,120 +1222,25 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
   lastMedia = m;
   lastStats = s;
 
-  // Wall-clock-interpolated playback position. Maintained whenever music is
-  // playing (not just when lyrics are on) because BOTH consumers need it:
-  // the {bar}/{time} media tokens and the live-lyrics line picker. Many
-  // media apps (Spotify) only refresh their reported position every few
-  // seconds; the anchor advances it smoothly between polls.
-  let mediaPosSec: number | null = null;
-  if (m && m.playing && m.title) {
-    const key = `${m.artist}::${m.title}`;
-    const reportedPos = typeof m.position === 'number' ? m.position : 0;
-    const now = Date.now();
-    const estimate = lyricsPositionBase + (now - lyricsPositionAt) / 1000;
-    if (key !== lyricsLastTrackKey) {
-      lyricsLastTrackKey = key;
-      lyricsPositionBase = reportedPos;
-      lyricsPositionAt = now;
-    } else if (
-      typeof m.positionAt === 'number' ||
-      reportedPos > lyricsPositionBase + 0.5 ||
-      reportedPos < estimate - 5
-    ) {
-      // A timestamped position (media.ts already advanced it to now) is
-      // always the best answer. Without one: forward = a fresher position;
-      // well behind the estimate = a seek back or the song repeating
-      // (small lags are just a slow-reporting app).
-      lyricsPositionBase = reportedPos;
-      lyricsPositionAt = now;
-    }
-    let effectivePos = lyricsPositionBase + (now - lyricsPositionAt) / 1000;
-    if (typeof m.duration === 'number' && m.duration > 0) {
-      effectivePos = Math.min(effectivePos, m.duration);
-    }
-    mediaPosSec = effectivePos;
-  }
+  anchorPosition(m);
 
-  // Live lyrics: if the user has the Spotify panel's lyrics toggle on AND
-  // music is *actively* playing, resolve the current synced lyric line and
-  // pass it to the formatter. When paused/stopped we skip the fetch
-  // entirely — both for accuracy (the line would be stale) and to avoid
-  // hammering LRCLib while nothing is happening.
-  let currentLyric: string | null = null;
-  let rawLyric: string | null = null;
-  if (settings.liveLyrics?.enabled && m && m.playing && m.title && mediaPosSec != null) {
-    try {
-      // A lookup for a new song can take a while (or hang on a slow
-      // LRCLib): don't hold the whole chatbox for it. It keeps going and
-      // the next update (or the fast path) picks the lyrics up.
-      const track = await Promise.race([
-        lyricsService.fetch(
-          m.artist || 'Unknown',
-          m.title,
-          typeof m.duration === 'number' ? m.duration : null,
-        ),
-        new Promise<null>((r) => setTimeout(() => r(null), 1500)),
-      ]);
-      if (track) {
-        // No line before the first lyric (intro) or in a break.
-        rawLyric = lyricsService.getCurrentLine(track, mediaPosSec) || null;
-        currentLyric = rawLyric ? await enrichLyric(rawLyric, settings) : null;
-      }
-    } catch (e) {
-      log.warn('[lyrics] fetch failed in live loop:', e);
-    }
-  }
-  // Keep the fast path's "last sent line" in sync with what the main loop
-  // is about to send. It compares RAW lines (romaji/translation are added
-  // later), so store the raw one, or it re-sends after every update.
-  lastSentLyricLine = rawLyric;
-
-  const vrchatSnap = vrchatLogNeeded(settings) ? vrchatLog.getSnapshot() : null;
+  const vrchatSnap = vrchatLogNeeded(settings) ? logSnapshot() : null;
 
   // Only collect what a line, the second row or a clip uses, to avoid
-  // needless network calls and processes. Battery is also collected for VR
-  // low-battery toasts, even if no line shows it.
-  const vrLowBatt =
-    settings.vrNotifications?.enabled === true && settings.vrNotifications.onLowBattery;
+  // needless network calls and processes.
+  const vrLowBatt = lowBatteryWanted(settings);
   const [weatherSnap, batterySnap, pingReading] = await Promise.all([
     want.weather
       ? weatherSvc.get(settings.weather?.query ?? '', settings.weather?.auto ?? false)
       : Promise.resolve(null),
-    want.battery || vrLowBatt ? batterySvc.collect() : Promise.resolve(null),
+    want.battery ? batterySvc.collect() : Promise.resolve(null),
     want.ping ? pinger.read(currentPingTarget(settings)) : Promise.resolve(null),
   ]);
   lastPing = pingReading;
   lastWeather = weatherSnap;
   lastBattery = batterySnap;
 
-  // VR low-battery toast: warn once per device when it drops below the
-  // threshold (and isn't charging); re-arm when it climbs back above so a
-  // device hovering at the line doesn't spam. PCVR devices only.
-  if (vrLowBatt && batterySnap?.available) {
-    const pct = settings.vrNotifications?.lowBatteryPct ?? 20;
-    for (const d of batterySnap.devices) {
-      // VR devices only: the laptop-battery fallback ("PC") isn't what this
-      // setting is about.
-      if (d.kind === 'other') continue;
-      if (d.percent <= pct && !d.charging) {
-        if (!lowBatteryWarned.has(d.name)) {
-          lowBatteryWarned.add(d.name);
-          // Queued, so a toast already on screen doesn't swallow it; if it
-          // still couldn't show (SteamVR closed), try again next update.
-          void vrNotifier
-            .notify(`🔋 ${d.name} battery ${d.percent}%`, {
-              holdMs: (settings.vrNotifications?.durationSec ?? 6) * 1000,
-              queue: true,
-            })
-            .then((r) => {
-              if (!r.ok) lowBatteryWarned.delete(d.name);
-            });
-        }
-      } else if (d.percent > pct + 5 || d.charging) {
-        lowBatteryWarned.delete(d.name); // re-arm past a hysteresis gap
-      }
-    }
-  }
+  if (vrLowBatt && batterySnap) warnLowBattery(batterySnap, settings);
 
   // Pinned items: rotate one at a time (default) or stack — see
   // getPinnedTexts. Status/phrase toggles add/remove entries; this just
@@ -1167,6 +1260,38 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
       secondaryCycleLastAdvance = now;
     }
   }
+
+  // Live lyrics: the line being sung, when the toggle is on and music is
+  // *actively* playing (paused = a stale line, and needless LRCLib requests).
+  // Picked last: the lookups above can take seconds, and a line chosen
+  // before them would be sent after the fast path already moved on.
+  let currentLyric: string | null = null;
+  let rawLyric: string | null = null;
+  if (settings.liveLyrics?.enabled && m && m.playing && m.title) {
+    try {
+      const track = await lyricsFor(m);
+      if (track) {
+        // No line before the first lyric (intro) or in a break.
+        const lineNow = () => lyricsService.getCurrentLine(track, playbackPos(m)) || null;
+        rawLyric = lineNow();
+        currentLyric = rawLyric ? await enrichLyric(rawLyric, settings) : null;
+        // The song moved on while the translation loaded: use the new line.
+        const later = lineNow();
+        if (later !== rawLyric) {
+          rawLyric = later;
+          currentLyric = later ? await enrichLyric(later, settings, 0) : null;
+        }
+        prefetchNextLyric(track, playbackPos(m), settings);
+      }
+    } catch (e) {
+      log.warn('[lyrics] fetch failed in live loop:', e);
+    }
+  }
+  // Keep the fast path's "last sent line" in sync with what the main loop
+  // is about to send. It compares RAW lines (romaji/translation are added
+  // later), so store the raw one, or it re-sends after every update.
+  lastSentLyricLine = rawLyric;
+  const mediaPosSec = m && m.playing && m.title ? playbackPos(m) : null;
 
   const text = composeChatbox({
     settings,
@@ -1198,7 +1323,14 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
   };
   win?.webContents.send(IPC.LIVE_UPDATE, livePayload);
 
-  if (shouldSend(settings) && text.trim().length > 0) {
+  if (text.trim().length === 0) {
+    // Nothing left to show (the last pin was removed): empty it now instead of
+    // leaving the old text up until VRChat fades it.
+    if (lastChatboxSent !== '') {
+      lastChatboxSent = '';
+      await osc.clear();
+    }
+  } else {
     // Content dedupe: if we just sent this exact text and the keep-alive
     // window hasn't expired, skip the send. VRChat keeps the chatbox
     // visible for ~20s without writes, so re-sending more often than
@@ -1206,17 +1338,14 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
     const same = text === lastChatboxSent;
     const recent = Date.now() - lastChatboxSentAt < KEEP_ALIVE_MS;
     if (!same || !recent) {
-      // playSound=false from the live loop: the ding is for user-initiated
-      // sends, not the keep-alive re-sends.
-      await osc.sendChatbox(text, settings.osc.sendImmediately, false);
-      lastChatboxSent = text;
-      lastChatboxSentAt = Date.now();
+      await sendLive(text, settings);
     }
+    soundWanted = false;
   }
 
   // Auto-stop: if the loop was started JUST to rotate pins (not an explicit
   // "Start Live Updates"), the last pin is gone, AND the modules composed
-  // nothing to show, clear the chatbox and stop the loop so we don't spin
+  // nothing to show, stop the loop (the chatbox was emptied above) so we don't spin
   // forever sending nothing. The `text` check matters: enabled modules
   // (music, timezones, custom text) keep the loop — and the in-game bubble —
   // alive after the last pin is removed. Historically Smart Presence
@@ -1228,12 +1357,6 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
     (engine?.getState().pinnedItems?.length ?? 0) === 0 &&
     text.trim().length === 0
   ) {
-    try {
-      await osc.clear();
-    } catch {
-      /* ignore */
-    }
-    lastChatboxSent = '';
     lastChatboxSentAt = 0;
     stopLive();
   }
@@ -1253,32 +1376,37 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
  * VRChat's chatbox rate limit.
  */
 async function lyricFastTick(settings: AppSettings): Promise<void> {
+  // One at a time: ticks that piled up behind a slow lookup used to send
+  // their (old) lines in one burst.
+  if (lyricTickBusy) return;
+  lyricTickBusy = true;
+  try {
+    await lyricFastTickInner(settings);
+  } finally {
+    lyricTickBusy = false;
+  }
+}
+
+async function lyricFastTickInner(settings: AppSettings): Promise<void> {
   if (!settings.liveLyrics?.enabled) return;
-  if (!shouldSend(settings)) return;
   const m = lastMedia;
   if (!m || !m.playing || !m.title) return;
 
-  // Interpolate the current position from the wall-clock anchor that the
-  // main loop maintains. This advances smoothly between the ~3s media polls.
-  const now = Date.now();
-  let effectivePos = lyricsPositionBase + (now - lyricsPositionAt) / 1000;
-  if (typeof m.duration === 'number' && m.duration > 0) {
-    effectivePos = Math.min(effectivePos, m.duration);
-  }
-
   let track;
   try {
-    track = await lyricsService.fetch(
-      m.artist || 'Unknown',
-      m.title,
-      typeof m.duration === 'number' ? m.duration : null,
-    ); // in-memory cache hit after the first fetch — effectively free
+    track = await lyricsFor(m); // from memory after the first lookup
   } catch {
     return;
   }
-  if (!track) return;
+  // The song can be skipped, paused or stopped while we wait (here and for
+  // the translation): its line must not go out under the next title.
+  const stillPlaying = () =>
+    liveTimer !== null && !!lastMedia?.playing && songKey(lastMedia) === songKey(m);
+  if (!track || !stillPlaying()) return;
 
-  const line = lyricsService.getCurrentLine(track, effectivePos) || null;
+  prefetchNextLyric(track, playbackPos(m), settings);
+  const lineNow = () => lyricsService.getCurrentLine(track, playbackPos(m)) || null;
+  const line = lineNow();
   if (line === lastSentLyricLine) return; // no change → nothing to do (dedupe on RAW line)
   // Pace lyric updates: at most one every `intervalSec` (default 2s) since the
   // last chatbox send. Fast sections can change lines several times a second,
@@ -1287,17 +1415,19 @@ async function lyricFastTick(settings: AppSettings): Promise<void> {
   // updated here, so the change is retried on the next 500ms tick and goes
   // out the moment the window opens — with the line current at THAT moment.
   const minGapMs = Math.max(1, settings.liveLyrics?.intervalSec ?? 2) * 1000;
-  if (now - lastChatboxSentAt < minGapMs) return;
-  lastSentLyricLine = line;
+  if (Date.now() - lastChatboxSentAt < minGapMs) return;
 
   // Enrich the raw line with romaji/translation for display (dedupe stays on
   // the raw line so we don't re-translate the same chorus repeatedly).
   const enriched = line ? await enrichLyric(line, settings) : null;
+  // Over already: the next tick sends the new line.
+  if (!stillPlaying() || lineNow() !== line) return;
+  lastSentLyricLine = line;
 
   // Recompose from the main loop's last readings + the fresh lyric line
   // (no re-poll), the same way the main loop does: same lines, same clip,
   // same second row.
-  const vrchatSnap = vrchatLogNeeded(settings) ? vrchatLog.getSnapshot() : null;
+  const vrchatSnap = vrchatLogNeeded(settings) ? logSnapshot() : null;
   const pinnedTexts = getPinnedTexts(settings);
   const text = composeChatbox({
     settings,
@@ -1308,7 +1438,7 @@ async function lyricFastTick(settings: AppSettings): Promise<void> {
     afk: lastAfk,
     tzIndex,
     currentLyric: enriched,
-    mediaPosSec: effectivePos,
+    mediaPosSec: playbackPos(m),
     vrchat: vrchatSnap,
     weather: lastWeather,
     sessionStartAt: vrchatWatch.runningSince(),
@@ -1333,20 +1463,25 @@ async function lyricFastTick(settings: AppSettings): Promise<void> {
     // Lyric path: lyric changed (we wouldn't be here otherwise) so this
     // is genuinely new content — always send and update the dedupe state
     // so the next live tick doesn't redundantly resend the same string.
-    await osc.sendChatbox(text, settings.osc.sendImmediately, false);
-    lastChatboxSent = text;
-    lastChatboxSentAt = Date.now();
+    await sendLive(text, settings);
   } catch (e) {
     log.warn('[lyrics] fast-path send failed', e);
   }
 }
 
-function startLive(settings: AppSettings, explicit = false): void {
-  if (explicit) explicitLive = true;
-  stopLive();
-  osc.configure(settings.osc);
+/** Font, text effects and pill: how every message looks. */
+function applyChatboxLook(settings: AppSettings): void {
   osc.setChatboxFont((settings.chatboxFont ?? 'plain') as FontStyle);
   osc.setChatboxMarkdown(!!settings.chatboxMarkdown);
+  // The words are the same but the bubble isn't, so the live loop has to send.
+  if (osc.setPill(pillWay(settings.pill))) lastChatboxSent = '';
+}
+
+function startLive(settings: AppSettings, explicit = false): void {
+  if (explicit) explicitLive = true;
+  clearLiveTimers();
+  osc.configure(settings.osc);
+  applyChatboxLook(settings);
   osc.setExternalChatbox(!!settings.externalChatbox);
   const interval = Math.max(1, settings.updateIntervalSec) * 1000;
   liveIntervalMs = interval;
@@ -1358,8 +1493,24 @@ function startLive(settings: AppSettings, explicit = false): void {
   // Event-driven lyric line detector — only when live lyrics are enabled.
   // 500ms granularity, but only SENDS on line change (see lyricFastTick).
   if (liveLyricsOn) {
-    lyricFastTimer = setInterval(() => void lyricFastTick(store.get()), 500);
+    let ticks = 0;
+    lyricFastTimer = setInterval(() => {
+      if (++ticks % 2 === 0) void watchPlayback();
+      void lyricFastTick(store.get());
+    }, 500);
   }
+  tellLive();
+}
+
+let liveTold = false;
+
+/** Live started or stopped, maybe by itself: the window and the tray show it. */
+function tellLive(): void {
+  const on = liveTimer !== null;
+  if (on === liveTold) return;
+  liveTold = on;
+  win?.webContents.send(IPC.LIVE_STATE, on);
+  rebuildTrayMenu();
 }
 
 /** Settings were saved while live. Restarting the loop on every save sent a
@@ -1387,6 +1538,11 @@ function refreshLiveSoon(ms: number): void {
 }
 
 function stopLive(): void {
+  clearLiveTimers();
+  tellLive();
+}
+
+function clearLiveTimers(): void {
   if (liveRefreshTimer) {
     clearTimeout(liveRefreshTimer);
     liveRefreshTimer = null;
@@ -1406,6 +1562,7 @@ function startTelemetryStream(): void {
   // even when not broadcasting, so the UI shows real idle/active rates.
   telemetryStop();
   telemetryTimer = setInterval(() => {
+    if (!vrchatWatch.isRunning()) motion.stopIfSilent(10_000);
     if (!liveTimer) {
       // When not in live mode, still push telemetry + audio so widgets live-update.
       win?.webContents.send(IPC.LIVE_UPDATE, {
@@ -1470,8 +1627,7 @@ function safeHandle<S extends ZodSchema | null, TOut>(
  *  save, a reset, an import and a restore all go through here. */
 function applySettings(settings: AppSettings): void {
   osc.configure(settings.osc);
-  osc.setChatboxFont((settings.chatboxFont ?? 'plain') as FontStyle);
-  osc.setChatboxMarkdown(!!settings.chatboxMarkdown);
+  applyChatboxLook(settings);
   osc.setExternalChatbox(!!settings.externalChatbox);
   safety?.update(settings.safety);
   registerHotkeys();
@@ -1503,11 +1659,26 @@ function pushSettings(): void {
 
 /** Replace all settings with ones from a file (import, backup). Pins and the
  *  current status keep running as they are. */
-async function replaceSettings(next: AppSettings): Promise<void> {
+async function replaceSettings(build: (current: AppSettings) => AppSettings): Promise<void> {
   await store.backupNow();
-  await store.save(next);
-  applySettings(next);
-  pushSettings();
+  // Built after the backup, from what is current then: a scheduled message
+  // may have gone out meanwhile. The window hears of it before the write is
+  // done, so an edit in between can't put the old settings back.
+  const before = store.get();
+  const swapIn = (next: AppSettings): Promise<void> => {
+    const saved = store.save(next);
+    applySettings(next);
+    pushSettings();
+    return saved;
+  };
+  try {
+    await swapIn(build(before));
+  } catch (e) {
+    // Couldn't be written: reported as failed, so don't keep it in use.
+    const { scheduled } = store.get();
+    void swapIn({ ...before, scheduled, state: engine.getState() }).catch(() => {});
+    throw e;
+  }
 }
 
 function registerIpc(): void {
@@ -1525,7 +1696,8 @@ function registerIpc(): void {
       engine.getState(),
     );
     await store.save(settings);
-    applySettings(settings);
+    // Not `settings`: a profile switch may have come in during the write.
+    applySettings(store.get());
     return true;
   });
 
@@ -1544,9 +1716,17 @@ function registerIpc(): void {
     return fresh;
   });
 
-  safeHandle(IPC.SEND_MESSAGE, MessageTextSchema, async (text) => {
+  safeHandle(IPC.SEND_MESSAGE, MessageTextSchema, async (text): Promise<SendResult> => {
     const s = store.get();
     osc.configure(s.osc);
+    // Nothing can go out: say so, and don't pin it (it would pop up later).
+    if (osc.isExternalChatbox()) return { ok: false, reason: 'external' };
+    if (osc.isPaused()) return { ok: false, reason: 'paused' };
+    // Not "immediately": it goes into VRChat's keyboard to be checked there,
+    // so it isn't on show yet and can't take turns with the pins.
+    if (!s.osc.sendImmediately) {
+      return toSendResult(await engine.run({ kind: 'sendText', text, noPin: true }));
+    }
     // Route through the engine so AppState.lastSentText updates — that's
     // what the live loop reads when `pinSentMessages` is enabled to keep
     // the manual line in the rotation instead of letting it disappear
@@ -1566,13 +1746,12 @@ function registerIpc(): void {
     const cur = engine.getState().pinnedItems ?? [];
     const manualPins = cur.filter((p) => p.key.startsWith('manual:'));
     const alreadyPinned = manualPins.some((p) => p.key === pinKey);
-    if (!alreadyPinned && manualPins.length >= max) {
+    if (s.pinSentMessages !== false && !alreadyPinned && manualPins.length >= max) {
       // Evict oldest manual pin (front of array — upsertPin appends).
       const oldest = manualPins[0];
       if (oldest) engine.removePin(oldest.key);
     }
-    await engine.run({ kind: 'sendText', text, pinKey });
-    return true;
+    return toSendResult(await engine.run({ kind: 'sendText', text, pinKey }));
   });
 
   // ---- Pin management ----
@@ -1585,7 +1764,6 @@ function registerIpc(): void {
   // Clear ALL pins (used by the "Unpin all" UI + clearChatbox).
   ipcMain.handle('pin:clear', () => {
     engine.clearAllPins();
-    engine.setState({ lastSentText: '', lastSentAt: Date.now() });
     return true;
   });
 
@@ -1599,25 +1777,38 @@ function registerIpc(): void {
   safeHandle(IPC.CLEAR_CHATBOX, null, async () => {
     const s = store.get();
     osc.configure(s.osc);
-    await osc.clear();
+    await engine.run({ kind: 'clearChatbox' });
     return true;
+  });
+
+  safeHandle(IPC.PILL_TEST, null, async (): Promise<SendResult> => {
+    const s = store.get();
+    osc.configure(s.osc);
+    if (osc.isExternalChatbox()) return { ok: false, reason: 'external' };
+    if (osc.isPaused()) return { ok: false, reason: 'paused' };
+    await osc.sendChatbox('Pill test ✓', true, false);
+    lastChatboxSent = ''; // live puts its own text back at its next update
+    return { ok: true };
   });
 
   safeHandle(IPC.START_LIVE, null, () => {
     startLive(store.get(), true); // explicit user request — keeps running w/o pins
     return true;
   });
+  safeHandle(IPC.LIVE_STATE, null, () => liveTimer !== null);
   safeHandle(IPC.STOP_LIVE, null, () => {
     explicitLive = false;
     stopLive();
     return true;
   });
 
-  safeHandle(IPC.TEST_CONNECTION, null, async () => {
+  safeHandle(IPC.TEST_CONNECTION, null, async (): Promise<SendResult> => {
     const s = store.get();
     osc.configure(s.osc);
+    if (osc.isExternalChatbox()) return { ok: false, reason: 'external' };
+    if (osc.isPaused()) return { ok: false, reason: 'paused' };
     await osc.sendChatbox("Uv's Chat Box connected ✓", true, true);
-    return true;
+    return { ok: true };
   });
 
   // Battery: SteamVR device battery (HMD/controllers/trackers) when SteamVR
@@ -1758,7 +1949,7 @@ function registerIpc(): void {
         };
       }
       const imported = store.normalize(validated.data as unknown as AppSettings);
-      await replaceSettings(forImport(imported, store.get(), engine.getState()));
+      await replaceSettings((cur) => forImport(imported, cur, engine.getState()));
       log.info(`[settings] imported from ${filePaths[0]}`);
       return { ok: true, path: filePaths[0] };
     } catch (e) {
@@ -1803,7 +1994,12 @@ function registerIpc(): void {
   });
 
   // ---- VRChat output-log snapshot -------------------------------------
-  safeHandle(IPC.VRCHAT_LOG_GET, null, () => vrchatLog.getSnapshot());
+  safeHandle(IPC.VR_OVERLAY_STATUS, null, () => ({
+    ready: overlay.isReady(),
+    starting: overlay.isRunning() && !overlay.isReady(),
+    problem: overlay.lastError(),
+  }));
+  safeHandle(IPC.VRCHAT_LOG_GET, null, () => logSnapshot());
   // What Discord presence would show right now (panel preview).
   safeHandle(IPC.DISCORD_PREVIEW, null, () => discordLines(store.get()));
 
@@ -1865,7 +2061,8 @@ function registerIpc(): void {
       osc: osc.health(),
       liveRunning: !!liveTimer,
       weatherEnabled: moduleEnabled(s, 'weather') && s.weather?.enabled !== false,
-      overlayRunning: overlay.isRunning(),
+      overlayRunning: overlay.isReady(),
+      overlayProblem: overlay.lastError(),
       discordStatus: () => discord.status(),
       micMusicStatus: () => musicCapture.status(),
       probeLyrics: () => lyricsService.probe(),
@@ -1926,10 +2123,16 @@ function registerIpc(): void {
   );
 
   // ---- Session recap + friend alerts ----
-  safeHandle(IPC.SESSIONS_LIST, null, async () => ({
-    current: currentSession(),
-    history: await sessionHistory.list(),
-  }));
+  safeHandle(IPC.SESSIONS_LIST, null, async () => {
+    const current = currentSession();
+    const all = await sessionHistory.list();
+    // Saved along the way: part of the current one, not a past session yet.
+    const saved = all.find((r) => r.id === current?.id);
+    return {
+      current: current && saved ? mergeRecap(saved, current) : current,
+      history: all.filter((r) => r !== saved),
+    };
+  });
   safeHandle(IPC.SESSIONS_CLEAR, null, async () => {
     await sessionHistory.clear();
     return true;
@@ -1987,11 +2190,11 @@ function registerIpc(): void {
     const restored = await store.readBackup(name);
     if (!restored) return false;
     // Messages queued since the backup stay; ones it still lists were sent.
-    await replaceSettings({
+    await replaceSettings((cur) => ({
       ...restored,
       state: engine.getState(),
-      scheduled: store.get().scheduled,
-    });
+      scheduled: cur.scheduled,
+    }));
     return true;
   });
 
@@ -2301,13 +2504,24 @@ function wireEventSources(): void {
     osc.resetAudio();
     motion.reset();
     void finishSession(startedAt);
+    friendAlerts.onLeftRoom();
+    void pushDiscord(store.get());
     vrchatVrMode = null;
   });
+  vrchatWatch.on('started', () => void pushDiscord(store.get()));
 
   // Movement sounds: forward detector events to the renderer's player.
   motion.on('move', (move: MotionMove) => sendMotion({ type: 'move', move }));
   motion.on('once', (id: string) => sendMotion({ type: 'once', id }));
   motion.on('state', (state: MotionLive) => sendMotion({ type: 'state', state }));
+
+  // What was "sent" while paused never left, and pausing cleared the chatbox:
+  // forget it, or the same text would wait for the next keep-alive on resume.
+  osc.on('paused', () => {
+    lastChatboxSent = '';
+    lastChatboxSentAt = 0;
+    if (!osc.isPaused()) refreshLiveSoon(0);
+  });
 
   // Live OSC parameter monitor (spec §12).
   osc.on('monitor', (m: { address: string; value: string; at: number }) => {
@@ -2372,6 +2586,14 @@ function wireEventSources(): void {
   // instead of letting the lone phrase flash by itself. We honor that
   // only if live updates are actually running; otherwise sendText
   // already wrote directly to OSC.
+  engine.on('pinned', (key: string) => {
+    pinRotation.show(key, Date.now());
+    soundWanted = true;
+  });
+  engine.on('cleared', () => {
+    lastChatboxSent = '';
+    lastChatboxSentAt = 0;
+  });
   engine.on('request-tick', () => {
     // No loop running? A pin was just added while "Live Updates" is off.
     // Auto-start a loop (explicit=false) so pins rotate/keep-alive even
@@ -2393,6 +2615,17 @@ function wireEventSources(): void {
   });
 }
 
+/** Pins from last time are shown as pinned, so they have to be sent too. */
+function resumePins(): void {
+  const pinned = engine.getState().pinnedItems?.length ?? 0;
+  if (!liveTimer && pinned > 0 && store.get().pinSentMessages !== false) startLive(store.get());
+}
+
+/** What the window is told about a send. */
+function toSendResult(r: ActionResult): SendResult {
+  return r.ok ? { ok: true } : { ok: false, reason: r.error };
+}
+
 /** Write the pins and last message down (they change without a save). */
 function saveState(): void {
   store
@@ -2408,8 +2641,8 @@ function tellAboutRecovery(): void {
     type: 'warning' as const,
     title: "Uv's Chat Box",
     message: r.backup
-      ? 'Your settings file was damaged, so the latest backup was restored.'
-      : "Your settings file was damaged and there was no backup, so you're starting with the defaults.",
+      ? `Your settings file was ${r.reason}, so the latest backup was restored.`
+      : `Your settings file was ${r.reason} and there was no usable backup, so you're starting with the defaults.`,
     detail:
       (r.backup ? 'Changes made since that backup may be missing.' : '') +
       (r.damaged ? `\n\nThe damaged file was kept here:\n${r.damaged}` : ''),
@@ -2442,8 +2675,27 @@ app.whenReady().then(async () => {
     return permission === 'media';
   });
 
-  const settings = await store.load();
-  void pruneMotionSounds(settings);
+  let settings = await store.load();
+  // Another program has the file open. Going on would start with the defaults
+  // and then save those over settings that are fine.
+  while (store.recovery?.reason === 'unreadable') {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      title: "Uv's Chat Box",
+      message: "Your settings file can't be opened right now.",
+      detail:
+        'Another program (antivirus, backup or sync) is probably using it. Nothing is lost: close that program or wait a moment, then try again.',
+      buttons: ['Try again', 'Quit'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (response === 1) {
+      app.quit();
+      return;
+    }
+    settings = await store.load();
+  }
+  if (!store.recovery) void pruneMotionSounds(settings);
 
   // Initialize Phase 1 engine pieces now that settings exist.
   safety = new SafetyGuard(settings.safety);
@@ -2508,8 +2760,7 @@ app.whenReady().then(async () => {
   afkDet.setRemoteTarget(isRemoteHost(settings.osc.ip));
 
   osc.configure(settings.osc); // begin listening immediately for audio params
-  osc.setChatboxFont((settings.chatboxFont ?? 'plain') as FontStyle);
-  osc.setChatboxMarkdown(!!settings.chatboxMarkdown);
+  applyChatboxLook(settings);
   osc.setExternalChatbox(!!settings.externalChatbox);
   setConn({ health: 'connected', lastOkAt: Date.now() });
   createWindow();
@@ -2518,25 +2769,30 @@ app.whenReady().then(async () => {
   startTelemetryStream();
 
   // Scheduled-send tick. 5s resolution is plenty for human-scale delays;
-  // the entry survives restarts because it lives in settings.
+  // the entry survives restarts because it lives in settings. One message per
+  // check, so several due together don't overwrite each other.
   scheduleTimer = setInterval(async () => {
+    engine.dropExpiredPins();
+    // Can't be sent now: wait (it counts as missed after a while).
+    if (osc.isPaused() || osc.isExternalChatbox()) return;
     const cur = store.get();
-    const due = (cur.scheduled ?? []).filter((s) => s.fireAt <= Date.now());
-    if (due.length === 0) return;
-    const remaining = (cur.scheduled ?? []).filter((s) => s.fireAt > Date.now());
+    const item = nextDue(cur.scheduled ?? [], Date.now());
+    if (!item) return;
     try {
-      await store.save({ ...cur, scheduled: remaining });
+      await store.save({
+        ...cur,
+        scheduled: (cur.scheduled ?? []).filter((s) => s.id !== item.id),
+      });
     } catch (e) {
       log.warn('[schedule] save remaining failed', e);
     }
-    for (const item of due) {
-      try {
-        await engine.run({ kind: 'sendText', text: item.text });
-        log.info(`[schedule] fired "${item.text}"`);
-      } catch (e) {
-        log.warn('[schedule] fire failed', e);
-      }
-    }
+    const r = await engine.run({
+      kind: 'sendText',
+      text: item.text,
+      pinKey: `scheduled:${item.id}`,
+      pinForMs: SCHEDULE_SHOW_MS,
+    });
+    log.info(`[schedule] ${r.ok ? 'sent' : `blocked (${r.error})`} ${item.id}`);
   }, 5000);
 
   // Scheduled status-by-time. Checks once every 20s; fires each enabled entry
@@ -2562,7 +2818,12 @@ app.whenReady().then(async () => {
 
   registerHotkeys();
   startRefreshLoop();
+  // The AFK line belongs to a break that is over; if this one isn't, it is
+  // sent again.
+  engine.removePin('autoresponder');
+  engine.dropExpiredPins();
   autoResponder.start();
+  resumePins();
   // Session recap + friend alerts ride on the VRChat log's events. A new log
   // file means a new VRChat session (or the reader re-reading from the top).
   vrchatLog.on('file', () => sessionRecorder.reset());
@@ -2578,19 +2839,13 @@ app.whenReady().then(async () => {
   });
   vrchatLog.on('leave', (e: LogPlayerEvent) => friendAlerts.onLeave(e));
   sessionSongTimer = setInterval(() => void sampleSessionSong(), 20_000);
+  lowBatteryTimer = setInterval(() => void checkLowBattery(), 60_000);
   if (vrchatLogNeeded(settings)) vrchatLog.start();
 
   // Auto-start/stop the live loop with VRChat.exe. Only a loop the watcher
   // itself started is stopped on game exit — a manual Start stays running
   // (e.g. users who target a remote Quest and never run VRChat locally).
-  vrchatWatch.on('started', () => {
-    if (store.get().autoStartWithVrchat !== true) return;
-    if (!liveTimer) {
-      log.info('[vrchatWatch] VRChat launched — auto-starting live updates');
-      liveAutoStartedByVrchat = true;
-      startLive(store.get(), true);
-    }
-  });
+  vrchatWatch.on('started', autoStartLive);
   vrchatWatch.on('stopped', () => {
     if (liveAutoStartedByVrchat && liveTimer) {
       log.info('[vrchatWatch] VRChat exited — stopping live updates');
@@ -2642,10 +2897,12 @@ app.on('window-all-closed', () => {
   stopLive();
   stopRefreshLoop();
   autoResponder?.stop();
+  void saveSessionSoFar(); // before the watcher forgets when it began
   vrchatWatch.stop();
   friendAlerts.dispose();
   motion.dispose();
   if (sessionSongTimer) clearInterval(sessionSongTimer);
+  if (lowBatteryTimer) clearInterval(lowBatteryTimer);
   if (overlayRetry) clearInterval(overlayRetry);
   overlay.stop();
   vrNotifier.dispose();
@@ -2687,7 +2944,10 @@ app.on('before-quit', (e) => {
     saveState();
   }
   const giveUp = new Promise((r) => setTimeout(r, 3000));
-  void Promise.race([store.flushed(), giveUp]).then(() => app.quit());
+  void Promise.race([
+    Promise.allSettled([store.flushed(), saveSessionSoFar(), sessionSaving]),
+    giveUp,
+  ]).then(() => app.quit());
 });
 app.on('quit', () => {
   if (tray && !tray.isDestroyed()) tray.destroy();

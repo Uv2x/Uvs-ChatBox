@@ -275,8 +275,8 @@ export function DiscordPanel(props: { settings: AppSettings; onPersist: Persist 
         title="Discord Presence"
         desc={
           <>
-            Shows what you&apos;re up to on your <b>Discord profile</b> through the Discord app on
-            this PC. No login or token needed.
+            Shows what you&apos;re up to on your <b>Discord profile</b> while VRChat is open,
+            through the Discord app on this PC. No login or token needed.
           </>
         }
         toggle={{
@@ -402,6 +402,28 @@ export function VrOverlayPanel(props: { settings: AppSettings; onPersist: Persis
     }
   };
 
+  // Why it isn't there: SteamVR closed, not installed, or an error.
+  const [state, setState] = useState<{
+    ready: boolean;
+    starting: boolean;
+    problem: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!cfg.enabled) {
+      setState(null);
+      return;
+    }
+    let cancelled = false;
+    const tick = () => void window.chatbox.vrOverlayStatus().then((s) => !cancelled && setState(s));
+    tick();
+    const id = setInterval(tick, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [cfg.enabled]);
+  const waiting = state?.problem === 'Waiting for SteamVR';
+
   return (
     <div className="feat">
       <FeatureHead
@@ -422,6 +444,18 @@ export function VrOverlayPanel(props: { settings: AppSettings; onPersist: Persis
 
       <FeatGrid>
         <FeatSection title="Placement">
+          {state && (
+            <p className="small" role="status">
+              <b>Status:</b>{' '}
+              {state.ready
+                ? '✅ Showing in VR'
+                : state.starting
+                  ? 'Starting…'
+                  : waiting
+                    ? 'Waiting for SteamVR. It appears by itself once SteamVR is running.'
+                    : `⚠ ${state.problem || 'Not running yet'}. The app keeps trying.`}
+            </p>
+          )}
           <Field label="Where it appears">
             <select
               disabled={!cfg.enabled}

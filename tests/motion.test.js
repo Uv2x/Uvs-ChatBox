@@ -40,6 +40,23 @@ test('motion: running uses the run speed setting', async () => {
   d.dispose();
 });
 
+test('motion: VRChat going quiet mid-walk stops the loop', async () => {
+  const { d, moves } = detector();
+  d.feed(P + 'VelocityZ', '1.6');
+  await wait(180);
+  d.stopIfSilent(1000); // still talking to us
+  assert.deepEqual(moves, ['walk']);
+  d.stopIfSilent(100);
+  assert.deepEqual(moves, ['walk', 'still']);
+  d.stopIfSilent(0); // already still: nothing to stop
+  assert.deepEqual(moves, ['walk', 'still']);
+  // Walking on afterwards works.
+  d.feed(P + 'VelocityZ', '1.6');
+  await wait(180);
+  assert.deepEqual(moves, ['walk', 'still', 'walk']);
+  d.dispose();
+});
+
 test('motion: one noisy frame does not start the loop', async () => {
   const { d, moves } = detector();
   d.feed(P + 'VelocityZ', '1.5');

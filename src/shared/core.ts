@@ -31,7 +31,15 @@ export type Action =
   // by keep-alive style re-senders (refresh loop) whose text is already
   // pinned under its real key — without this, their pin-key-less re-send
   // would land in the default 'manual' slot and DUPLICATE the entry.
-  | { kind: 'sendText'; text: string; bypassDedupe?: boolean; pinKey?: string; noPin?: boolean }
+  | {
+      kind: 'sendText';
+      text: string;
+      bypassDedupe?: boolean;
+      pinKey?: string;
+      noPin?: boolean;
+      /** Unpin it again after this many ms. */
+      pinForMs?: number;
+    }
   | { kind: 'setStatus'; statusId: StatusId }
   | {
       kind: 'setParameter';
@@ -39,6 +47,7 @@ export type Action =
       value: number | boolean;
       valueType: 'int' | 'float' | 'bool';
     }
+  /** Empties the chatbox and unpins everything. */
   | { kind: 'clearChatbox' }
   | { kind: 'setVariable'; name: string; value: string }
   | { kind: 'switchProfile'; profileId: string }
@@ -134,6 +143,8 @@ export interface RefreshLoopConfig {
 export interface PinnedItem {
   key: string;
   text: string;
+  /** Epoch ms after which it unpins itself (scheduled messages). */
+  until?: number;
 }
 
 export interface AppState {

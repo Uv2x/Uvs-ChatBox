@@ -393,14 +393,6 @@ body:has(> #app-bg[style*='block']) .pz-aurora {
   padding-top: 2px;
 }
 
-/* Simple mode hides the status line: the window closes the gap */
-:root[data-theme='prism'][data-minimal='1'] .main-col {
-  padding-bottom: 22px;
-}
-:root[data-theme='prism'][data-minimal='1'] .main-col::before {
-  inset: 0 0 22px 0;
-}
-
 /* Acrylic: Prism is already frosted, so here it means clearer glass with
    more of the aurora through it. styles.css paints acrylic boxes and
    borders with !important; they are undone here the same way. */
@@ -856,21 +848,7 @@ body:has(> #app-bg[style*='block']) .pz-aurora {
 :root[data-theme='prism'] .pz-compose {
   position: relative;
 }
-/* the emoji picker opens above the composer, right-aligned with it.
-   (styles.css pins it to the window's bottom-left corner, which in Prism
-   is under the nav pill.) The wrapper goes static so the composer is the
-   anchor. */
-:root[data-theme='prism'] .pz-compose .emoji-picker-wrap {
-  position: static;
-}
-:root[data-theme='prism'] .pz-compose .emoji-pop {
-  position: absolute;
-  left: auto;
-  right: 0;
-  top: auto;
-  bottom: calc(100% + 10px);
-  width: min(360px, 100%);
-  max-height: min(320px, calc(100vh - 200px));
+:root[data-theme='prism'] .emoji-pop {
   border: 0;
   border-radius: 24px;
   background: rgb(24 30 48 / 0.9);
@@ -1416,10 +1394,6 @@ body:has(> #app-bg[style*='block']) .pz-aurora {
 :root[data-theme='prism'] .btn:active:not(:disabled) {
   transform: scale(0.95);
   transition-duration: 80ms;
-}
-:root[data-theme='prism'] .btn:focus-visible {
-  outline: none;
-  box-shadow: var(--ring);
 }
 :root[data-theme='prism'] .btn:disabled {
   opacity: 0.4;

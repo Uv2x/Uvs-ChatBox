@@ -10,6 +10,12 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import log from 'electron-log';
 
+/** Starts that never got to an answer (antivirus blocking PowerShell, a broken
+ *  install) before it stops trying every time, and how long it then waits. */
+const FAILS_BEFORE_WAIT = 3;
+const WAIT_MS = 60_000;
+const WAIT_MAX_MS = 15 * 60_000;
+
 export class PsJsonHelper {
   private ps: ChildProcessWithoutNullStreams | null = null;
   private outBuf = '';
@@ -18,6 +24,10 @@ export class PsJsonHelper {
   private waiting: { ps: ChildProcessWithoutNullStreams; reply: (line: string) => void } | null =
     null;
   private queue: Promise<unknown> = Promise.resolve();
+  /** The running process has answered at least once. */
+  private works = false;
+  private fails = 0;
+  private retryAt = 0;
   /** Why the last request got no reply (timeout, exit, spawn error). */
   lastFailure = '';
 
@@ -55,12 +65,17 @@ export class PsJsonHelper {
 
   private send(line: string, timeoutMs: number): Promise<string> {
     return new Promise((resolve) => {
+      if (!this.ps && Date.now() < this.retryAt) {
+        this.lastFailure = 'could not start, will try again later';
+        resolve('');
+        return;
+      }
       this.lastFailure = '';
       const ps = this.ensure();
       const timer = setTimeout(() => {
         this.waiting = null;
         this.lastFailure = 'timeout';
-        if (this.ps === ps) this.ps = null;
+        this.ended(ps);
         ps.kill();
         resolve('');
       }, timeoutMs);
@@ -82,6 +97,7 @@ export class PsJsonHelper {
       windowsHide: true,
     });
     this.ps = ps;
+    this.works = false;
     // A write racing the helper's exit must not become an unhandled error.
     ps.stdin.on('error', (e) => log.warn(`[${this.name}] stdin:`, e.message));
     ps.stdout.setEncoding('utf-8');
@@ -89,24 +105,42 @@ export class PsJsonHelper {
       this.outBuf += chunk;
       const lines = this.outBuf.split(/\r?\n/);
       this.outBuf = lines.pop() ?? '';
-      for (const l of lines) if (l.trim().startsWith('{')) this.settle(ps, l.trim());
+      for (const l of lines) {
+        if (!l.trim().startsWith('{')) continue;
+        if (this.ps === ps) {
+          this.works = true;
+          this.fails = 0;
+        }
+        this.settle(ps, l.trim());
+      }
     });
     ps.stderr.on('data', (d: Buffer) =>
       log.warn(`[${this.name}] stderr:`, d.toString().slice(0, 200)),
     );
     ps.on('error', (e) => {
       this.lastFailure = e.message;
+      if (ps.pid === undefined) this.ended(ps); // never started: no 'close' follows
       this.settle(ps, '');
     });
     ps.on('close', (code) => {
       log.info(`[${this.name}] helper exited code=${code}`);
-      if (this.ps === ps) {
-        this.ps = null;
-        this.outBuf = '';
-      }
+      this.ended(ps);
       this.settle(ps, '');
     });
     return ps;
+  }
+
+  /** `ps` is gone, or given up on. */
+  private ended(ps: ChildProcessWithoutNullStreams): void {
+    if (this.ps !== ps) return; // disposed, or counted already
+    this.ps = null;
+    this.outBuf = '';
+    if (this.works) return;
+    this.fails++;
+    if (this.fails < FAILS_BEFORE_WAIT) return;
+    const wait = Math.min(WAIT_MS * 2 ** (this.fails - FAILS_BEFORE_WAIT), WAIT_MAX_MS);
+    this.retryAt = Date.now() + wait;
+    log.warn(`[${this.name}] helper keeps failing to start, next try in ${wait / 1000}s`);
   }
 
   private settle(ps: ChildProcessWithoutNullStreams, line: string): void {

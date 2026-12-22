@@ -165,7 +165,7 @@ export const THEMES: Theme[] = [
       '--panel-2': '#1f1832',
       '--line': '#2d2245',
       '--text': '#e8e2ff',
-      '--muted': '#8478a6',
+      '--muted': '#8c80ae',
       '--accent': '#ff3d8b',
       '--accent-2': '#00e5ff',
       '--accent-3': '#b14bff',

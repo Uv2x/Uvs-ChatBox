@@ -1,6 +1,7 @@
 import { useEffect, type CSSProperties } from 'react';
 import { Check } from 'lucide-react';
 import { THEMES, themeById } from './themes';
+import { inkOn } from '../shared/contrast';
 import type { AppSettings, UiModes } from '../shared/types';
 
 /** CSS variables the last theme (+ custom colours) set on :root. */
@@ -18,6 +19,12 @@ export function useAppearance(appearance: AppSettings['appearance']) {
     const vars: Record<string, string> = { ...theme.vars };
     for (const [k, v] of Object.entries(appearance.customColors ?? {})) {
       if (v) vars[k] = v;
+    }
+    // Text on accent buttons: the theme's own ink, unless there is none or the
+    // user picked another accent colour.
+    const accent = vars['--accent'];
+    if (accent && (!vars['--accent-ink'] || accent !== theme.vars['--accent'])) {
+      vars['--accent-ink'] = inkOn(accent);
     }
     // Drop variables only the previous theme set (e.g. Noir's --font-display),
     // so they fall back to the stylesheet defaults instead of leaking across.

@@ -28,6 +28,8 @@ export interface HealthContext {
   liveRunning: boolean;
   weatherEnabled: boolean;
   overlayRunning: boolean;
+  /** Why it isn't up; '' when there is nothing to say. */
+  overlayProblem: string;
   discordStatus: () => { state: string; error: string };
   micMusicStatus: () => MicMusicStatus;
   probeLyrics: () => Promise<LyricsStatus>;
@@ -424,15 +426,27 @@ export async function runSystemCheck(ctx: HealthContext): Promise<HealthCheck[]>
         if (!s.vrOverlay?.enabled) {
           return { id: 'overlay', label: 'VR overlay', status: 'off', detail: 'VR overlay is off' };
         }
-        return ctx.overlayRunning
-          ? { id: 'overlay', label: 'VR overlay', status: 'ok', detail: 'Running' }
-          : {
-              id: 'overlay',
-              label: 'VR overlay',
-              status: 'error',
-              detail: 'Enabled but not running',
-              fix: 'Start SteamVR, then turn the overlay off and on in Features → VR Overlay.',
-            };
+        if (ctx.overlayRunning) {
+          return { id: 'overlay', label: 'VR overlay', status: 'ok', detail: 'Running' };
+        }
+        // Normal while not in VR: it comes up by itself with SteamVR.
+        if (ctx.overlayProblem === 'Waiting for SteamVR') {
+          return {
+            id: 'overlay',
+            label: 'VR overlay',
+            status: 'off',
+            detail: 'Waiting for SteamVR. It appears by itself once SteamVR is running.',
+          };
+        }
+        return {
+          id: 'overlay',
+          label: 'VR overlay',
+          status: 'error',
+          detail: ctx.overlayProblem
+            ? `Not running: ${ctx.overlayProblem}`
+            : 'Starting, or not running yet',
+          fix: 'With SteamVR running, turn the overlay off and on in Features → VR Overlay.',
+        };
       },
     ],
     [

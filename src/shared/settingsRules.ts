@@ -13,12 +13,15 @@ export function fromWindow(
   current: AppSettings,
   state: AppState,
 ): AppSettings {
-  return {
-    ...incoming,
-    state,
-    scheduled: current.scheduled,
-    activeProfileId: current.activeProfileId,
-  };
+  const out: AppSettings = { ...incoming, state, scheduled: current.scheduled };
+  if (incoming.activeProfileId !== current.activeProfileId) {
+    // The window hasn't heard of a profile switch yet: its address belongs to
+    // the other profile.
+    out.activeProfileId = current.activeProfileId;
+    out.profiles = current.profiles;
+    out.osc = current.osc;
+  }
+  return out;
 }
 
 /** Settings as written to an export file. Exports get shared, so the API key

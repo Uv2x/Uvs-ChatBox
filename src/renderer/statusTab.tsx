@@ -10,6 +10,7 @@ import { Repeat } from 'lucide-react';
 import { ScheduledStatusPanel } from './vrcoscPanels2';
 import { Check } from './featureLayout';
 import { NumberField } from './fields';
+import { sendProblem } from './sendResult';
 
 export function StatusTab(props: {
   settings: AppSettings;
@@ -250,9 +251,8 @@ export function StatusTab(props: {
                 <button
                   className="saved-msg-text"
                   title="Send this message"
-                  onClick={() => {
-                    void window.chatbox.sendMessage(m.text);
-                    flash('Sent');
+                  onClick={async () => {
+                    flash(sendProblem(await window.chatbox.sendMessage(m.text)) || 'Sent');
                   }}
                 >
                   {m.text}
@@ -346,6 +346,7 @@ export function StatusTab(props: {
 function labelForKey(key: string, settings: AppSettings): string {
   if (key === 'manual') return '✏️ Manual';
   if (key.startsWith('manual:')) return '✏️ Manual';
+  if (key.startsWith('scheduled:')) return '📨 Scheduled';
   if (key === 'autoresponder') return '💤 Auto-responder';
   if (key.startsWith('status:')) {
     const id = key.slice('status:'.length);

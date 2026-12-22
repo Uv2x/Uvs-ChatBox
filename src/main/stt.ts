@@ -36,6 +36,8 @@ import log from 'electron-log';
 // interaction (the acceptance is sticky — they can turn the toggle back off).
 const PS_HARNESS = String.raw`
 $ErrorActionPreference = 'Stop'
+# Without this the words arrive in Windows' old code page: é, ü or 日 garbled.
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 function Emit($obj) {
   $json = $obj | ConvertTo-Json -Compress
   [Console]::Out.WriteLine($json)
@@ -142,8 +144,9 @@ export class SpeechRecognizer extends EventEmitter {
     // Events from a recognizer that was already stopped (a quick stop then
     // start) must not touch the new one: no stray phrases, and no
     // "stopped" that would leave the new process running unseen.
-    ps.stdout.on('data', (d) => {
-      if (this.ps === ps) this.handleStdout(d.toString());
+    ps.stdout.setEncoding('utf-8');
+    ps.stdout.on('data', (d: string) => {
+      if (this.ps === ps) this.handleStdout(d);
     });
     ps.stderr.on('data', (d) => {
       log.warn('[stt] stderr:', d.toString().trim().slice(0, 400));

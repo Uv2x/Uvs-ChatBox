@@ -10,7 +10,7 @@ stats, SteamVR overlay/battery/notifications, Whisper, Discord) do not apply on
 a standalone setup and are not included.
 
 > **Reality check first.** Before building, confirm the headset actually
-> receives OSC: in VRChat on the headset, enable **Settings → OSC → Enabled**,
+> receives OSC: in VRChat on the headset, enable **Action Menu → Options → OSC → Enabled**,
 > then from any OSC app on the same WiFi send `/chatbox/input` to the headset's
 > IP on port **9000**. If the bubble appears above the avatar, this app will
 > work. If not, it's a VRChat-side limitation nothing on the phone can fix.
@@ -29,9 +29,14 @@ npm run build          # builds the web bundle into dist/
 npx cap add ios        # generates the ios/ Xcode project (macOS + CocoaPods)
 ```
 
-**Add the native UDP plugin** (one time): in Xcode, drag
-`mobile/native/OscUdpPlugin.swift` into the **App ▸ App** group
-(*Copy items if needed*, target = **App**). Capacitor 6 auto-discovers it.
+**Add the native code** (one time). Without both steps the app opens but never
+sends anything.
+
+1. In Xcode, drag the three `.swift` files from `mobile/native/` into the
+   **App ▸ App** group (*Copy items if needed*, target = **App**).
+2. Open **App ▸ App ▸ Main** (the storyboard), select the **Bridge View
+   Controller**, and in the **Identity inspector** set **Class** to
+   `MainViewController` and **Module** to `App`.
 
 **Add the local-network permission** (REQUIRED — iOS blocks LAN access
 without it). In `ios/App/App/Info.plist` add:
@@ -114,4 +119,8 @@ Spotify's Web API instead — it works even while Spotify plays on the headset.
 - `src/spotify.ts` — Spotify Web API now-playing (OAuth PKCE, token refresh).
 - `src/App.tsx` — the UI (connection, statuses, composer, saved, pin, Spotify).
 - `src/statuses.ts` — the built-in status presets.
+- `src/compose.ts` — joins the pinned message and the song line into one bubble.
+- `src/secureStore.ts` — keeps the Spotify sign-in in the iPhone's Keychain.
 - `native/OscUdpPlugin.swift` — the iOS UDP sender (add to the Xcode App target).
+- `native/SecureStorePlugin.swift` — the Keychain access.
+- `native/MainViewController.swift` — registers the two plugins above.

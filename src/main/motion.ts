@@ -64,6 +64,8 @@ export class MotionDetector extends EventEmitter {
   private custom = new Map<string, boolean>();
   /** When the avatar last changed: VRChat then re-sends current values. */
   private avatarAt = 0;
+  /** When anything last came in over OSC. */
+  private lastFeedAt = 0;
   /** Last value given to setEnabled (assumed on until told otherwise). */
   private enabled = true;
 
@@ -73,6 +75,7 @@ export class MotionDetector extends EventEmitter {
 
   /** Feed one inbound OSC message (value as the monitor stringifies it). */
   feed(address: string, raw: string): void {
+    this.lastFeedAt = Date.now();
     if (address === '/avatar/change') {
       this.avatarAt = Date.now();
       this.reset();
@@ -169,6 +172,12 @@ export class MotionDetector extends EventEmitter {
       this.emit('move', 'still');
     }
     this.pushState(Date.now(), true);
+  }
+
+  /** Stop a walk nobody is walking any more: VRChat went quiet for this long.
+   *  For when its process can't be watched (it runs on a Quest). */
+  stopIfSilent(ms: number): void {
+    if (this.move !== 'still' && Date.now() - this.lastFeedAt >= ms) this.reset();
   }
 
   /** Movement Sounds turned on/off. Turning it off forgets the movement

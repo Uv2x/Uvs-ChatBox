@@ -1,5 +1,6 @@
 // Shared type definitions used across the main and renderer processes.
 
+import type { PillSettings } from './chatboxText';
 import type {
   QuickPhrase,
   PhraseFolder,
@@ -310,6 +311,10 @@ export interface AppSettings {
    *  *bold* _italic_ ~strike~. Default off. */
   chatboxMarkdown?: boolean;
 
+  /** Slim bar behind the text instead of VRChat's full bubble. An unofficial
+   *  trick, off by default. See PILL_ENDINGS in chatboxText.ts. */
+  pill?: PillSettings;
+
   /** Now-Playing progress bar. Rendered by the {bar} / {time} / {elapsed}
    *  / {total} tokens in the media module template — the bar only shows
    *  when the user actually puts a token in their template. */
@@ -432,7 +437,7 @@ export interface AppSettings {
   pinManualMax?: number;
 
   /** Unicode font style applied to every outgoing chatbox line.
-   *  'plain' | 'small-caps' | 'fullwidth'. See src/main/fontTransformer.ts. */
+   *  'plain' | 'small-caps' | 'fullwidth'. See src/shared/fontTransformer.ts. */
   chatboxFont?: string;
 
   /** When true, this app stops sending /chatbox/input entirely so another
@@ -592,6 +597,14 @@ export interface LivePayload {
 }
 
 /** Channel names for IPC between renderer and main. */
+/** What became of a message the user sent. `reason`: 'paused', 'external'
+ *  (another app has the chatbox), 'rate-limited', 'cooldown', 'duplicate', or
+ *  an error message. */
+export interface SendResult {
+  ok: boolean;
+  reason?: string;
+}
+
 export const IPC = {
   GET_SETTINGS: 'settings:get',
   SAVE_SETTINGS: 'settings:save',
@@ -600,9 +613,12 @@ export const IPC = {
   SEND_MESSAGE: 'osc:send',
   SET_TYPING: 'osc:typing',
   CLEAR_CHATBOX: 'osc:clear',
+  PILL_TEST: 'osc:pillTest',
   START_LIVE: 'live:start',
   STOP_LIVE: 'live:stop',
   LIVE_UPDATE: 'live:update',
+  /** Whether the chatbox is being updated: pushed on change, and asked for. */
+  LIVE_STATE: 'live:state',
   TEST_CONNECTION: 'osc:test',
   GET_BATTERY: 'vr:battery',
   // ---- Phase 1+ automation ----
@@ -659,6 +675,7 @@ export const IPC = {
   NET_PING: 'net:ping',
   // ---- SteamVR in-headset notifications ----
   VR_NOTIFY_TEST: 'vr:notifyTest',
+  VR_OVERLAY_STATUS: 'vr:overlayStatus',
   // ---- Quest battery over adb ----
   QUEST_BATTERY_RESCAN: 'quest:batteryRescan',
   // ---- Live lyrics source health (LRCLib) ----

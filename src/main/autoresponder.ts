@@ -100,8 +100,11 @@ export class AutoResponder {
       this.fired = false;
       this.engine.removePin('autoresponder');
       const st = this.engine.getState();
+      // Only with pinning off is it still up now. Not a clearChatbox action:
+      // that would unpin everything the user has up.
       if (st.lastSentText === this.engine.substitute(cfg.message)) {
-        await this.engine.run({ kind: 'clearChatbox' });
+        this.engine.setState({ lastSentText: '' });
+        await this.osc.clear();
       }
     }
   }

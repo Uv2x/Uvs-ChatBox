@@ -20,6 +20,9 @@ export interface MicLevel {
 // IAudioEndpointVolume::GetMasterVolumeLevel. Prints one JSON array.
 const SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
+# Windows names its microphones in its own language: without this, anything but
+# English letters arrives garbled and the cable isn't found in the list.
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -Language CSharp -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Text;
 [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -69,7 +72,8 @@ export function readMicLevels(): Promise<MicLevel[]> {
     let out = '';
     let err = '';
     const timer = setTimeout(() => ps.kill(), 10_000);
-    ps.stdout.on('data', (d) => (out += d.toString()));
+    ps.stdout.setEncoding('utf-8');
+    ps.stdout.on('data', (d: string) => (out += d));
     ps.stderr.on('data', (d) => (err += d.toString()));
     const done = () => {
       clearTimeout(timer);

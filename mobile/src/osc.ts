@@ -82,7 +82,16 @@ export async function sendOsc(host: string, port: number, packet: Uint8Array): P
     console.info(`[osc] (web no-op) would send ${packet.length}B to ${host}:${port}`);
     return;
   }
-  await OscUdp.send({ host, port, dataBase64: toBase64(packet) });
+  // The plugin gives up after 4 s itself; this is for when it never answers.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('no answer from the network')), 6000);
+  });
+  try {
+    await Promise.race([OscUdp.send({ host, port, dataBase64: toBase64(packet) }), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function sendChatbox(

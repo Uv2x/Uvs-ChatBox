@@ -1,18 +1,21 @@
 import { useEffect, useState } from 'react';
 import { NumberField } from './fields';
+import { isMissed, type ScheduledMessage } from '../shared/schedule';
+import { sendProblem } from './sendResult';
 
-interface Scheduled {
-  id: string;
-  text: string;
-  fireAt: number;
-}
+const SHORT_DATE = {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+} as const;
 
 /** Scheduled-send outbox panel. Compose a message + pick a delay (minutes)
  *  or an absolute time — the entry is stored in settings and fired by the
  *  main-process scheduler ticker (every 5s). Survives app restarts. */
 export function ScheduledSendsPanel(props: { flash: (m: string) => void }) {
   const { flash } = props;
-  const [queue, setQueue] = useState<Scheduled[]>([]);
+  const [queue, setQueue] = useState<ScheduledMessage[]>([]);
   const [text, setText] = useState('');
   // Delay in minutes (most common case). Falls back to absolute clock when
   // > 0 — keeps the picker simple instead of a full date-time control.
@@ -53,6 +56,12 @@ export function ScheduledSendsPanel(props: { flash: (m: string) => void }) {
   const cancel = async (id: string) => {
     await window.chatbox.scheduleRemove(id);
     void refresh();
+  };
+
+  const sendNow = async (m: ScheduledMessage) => {
+    const problem = sendProblem(await window.chatbox.sendMessage(m.text));
+    flash(problem || 'Message sent');
+    if (!problem) await cancel(m.id);
   };
 
   // Pretty time-until display: "in 12 min" / "in 1 h 5 min" / "any second now".
@@ -101,8 +110,26 @@ export function ScheduledSendsPanel(props: { flash: (m: string) => void }) {
             .map((s) => (
               <div className="sched-item" key={s.id}>
                 <span className="sched-text">{s.text}</span>
-                <span className="sched-when">{untilStr(s.fireAt)}</span>
-                <button className="btn ghost tiny" onClick={() => void cancel(s.id)}>
+                {isMissed(s, Date.now()) ? (
+                  <>
+                    <span
+                      className="sched-when"
+                      title="The app or the PC was off, or sending was paused, at that time"
+                    >
+                      missed {new Date(s.fireAt).toLocaleString([], SHORT_DATE)}
+                    </span>
+                    <button className="btn ghost tiny" onClick={() => void sendNow(s)}>
+                      Send now
+                    </button>
+                  </>
+                ) : (
+                  <span className="sched-when">{untilStr(s.fireAt)}</span>
+                )}
+                <button
+                  className="btn ghost tiny"
+                  aria-label="Remove this message"
+                  onClick={() => void cancel(s.id)}
+                >
                   ✕
                 </button>
               </div>

@@ -121,6 +121,21 @@ export class SessionRecorder {
   }
 }
 
+/** The same session noted twice: before this app was restarted, and after.
+ *  Worlds and people are read again from VRChat's log, songs are not. */
+export function mergeRecap(before: SessionRecap, after: SessionRecap): SessionRecap {
+  const song = (s: { title: string; artist: string }) =>
+    `${s.title}\u0000${s.artist}`.toLowerCase();
+  const heard = new Set(before.songs.map(song));
+  const met = new Set(before.people.map((p) => p.toLowerCase()));
+  return {
+    ...after,
+    worlds: after.worlds.length >= before.worlds.length ? after.worlds : before.worlds,
+    people: [...before.people, ...after.people.filter((p) => !met.has(p.toLowerCase()))],
+    songs: [...before.songs, ...after.songs.filter((s) => !heard.has(song(s)))],
+  };
+}
+
 function isRecap(x: unknown): x is SessionRecap {
   const r = x as SessionRecap;
   return (
@@ -151,9 +166,14 @@ export class SessionHistory {
     return this.cache;
   }
 
+  /** Save a session. One saved earlier with the same id is completed. */
   async add(recap: SessionRecap): Promise<void> {
     const all = await this.list();
-    this.cache = [recap, ...all.filter((r) => r.id !== recap.id)].slice(0, MAX_HISTORY);
+    const before = all.find((r) => r.id === recap.id);
+    this.cache = [
+      before ? mergeRecap(before, recap) : recap,
+      ...all.filter((r) => r.id !== recap.id),
+    ].slice(0, MAX_HISTORY);
     await this.write();
   }
 

@@ -23,6 +23,7 @@ export class VrchatProcessWatcher extends EventEmitter {
   private running = false;
   private since: number | null = null;
   private checking = false;
+  private asked = false;
 
   /** Epoch ms VRChat has been running since, or null when it isn't. */
   runningSince(): number | null {
@@ -31,6 +32,11 @@ export class VrchatProcessWatcher extends EventEmitter {
 
   isRunning(): boolean {
     return this.running;
+  }
+
+  /** VRChat is known to be closed (not just "not checked yet"). */
+  isClosed(): boolean {
+    return this.asked && !this.running;
   }
 
   start(): void {
@@ -48,6 +54,7 @@ export class VrchatProcessWatcher extends EventEmitter {
     // Forget the session: if VRChat restarts while we aren't watching, the
     // next start() must pick up the new one, not count from the old launch.
     this.running = false;
+    this.asked = false;
     this.since = null;
   }
 
@@ -59,8 +66,15 @@ export class VrchatProcessWatcher extends EventEmitter {
         'tasklist',
         ['/FI', 'IMAGENAME eq VRChat.exe', '/FO', 'CSV', '/NH'],
         { windowsHide: true, timeout: 8000 },
-        (_err, stdout) => {
+        (err, stdout) => {
           this.checking = false;
+          // No answer (it timed out on a busy PC) isn't "VRChat closed": that
+          // ends the session. Without VRChat it still answers, exit code 0.
+          if (err) {
+            resolve();
+            return;
+          }
+          this.asked = true;
           const nowRunning = /VRChat\.exe/i.test(String(stdout || ''));
           if (nowRunning && !this.running) {
             this.running = true;

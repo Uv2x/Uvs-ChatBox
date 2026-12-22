@@ -2,8 +2,26 @@ import { Client, Server } from 'node-osc';
 import { EventEmitter } from 'events';
 import log from 'electron-log';
 import type { OscSettings, OscTelemetry, AudioStatus } from '../shared/types';
-import { transformFont, type FontStyle } from './fontTransformer';
-import { applyTextEffects } from './textEffects';
+import type { FontStyle } from '../shared/fontTransformer';
+import {
+  clampChatbox,
+  clampUnits,
+  pillChatbox,
+  styleChatbox,
+  type PillWay,
+} from '../shared/chatboxText';
+
+/** VRChat takes 5 chatbox messages per 5 seconds and drops the rest. The
+ *  window is a little longer than 5 s because packets that leave 5 s apart
+ *  can arrive slightly closer together. */
+const CHATBOX_LIMIT = 5;
+const CHATBOX_WINDOW_MS = 5250;
+
+interface ChatboxMessage {
+  msg: string;
+  sendImmediately: boolean;
+  playSound: boolean;
+}
 
 /**
  * Wraps node-osc for both sending to VRChat and listening to inbound avatar
@@ -57,13 +75,20 @@ export class OscManager extends EventEmitter {
    *  ~strike~) to every chatbox send. Setter mirrors chatboxFont. */
   private chatboxMarkdown = false;
 
+  /** Slim bar instead of the full bubble, applied to every send. null = off. */
+  private pill: PillWay | null = null;
+
   /** When true, /chatbox/input is suppressed entirely so another OSC tool
    *  (Magic Chatbox, etc.) can own the in-VRChat chatbox. Set persistently
    *  from settings — different intent from the temporary `paused` panic
    *  flag, but the same final behavior at the send chokepoint. */
   private externalChatbox = false;
 
-  static readonly MAX_LEN = 144;
+  /** When the last few chatbox messages were written (monotonic ms). */
+  private chatboxTimes: number[] = [];
+  /** The newest message that was over VRChat's limit, waiting for a slot. */
+  private held: ChatboxMessage | null = null;
+  private heldTimer: NodeJS.Timeout | null = null;
 
   setChatboxFont(style: FontStyle): void {
     this.chatboxFont = style;
@@ -71,11 +96,19 @@ export class OscManager extends EventEmitter {
   setChatboxMarkdown(v: boolean): void {
     this.chatboxMarkdown = v;
   }
+  /** True when this changes how messages look. */
+  setPill(way: PillWay | null): boolean {
+    const changed = way !== this.pill;
+    this.pill = way;
+    return changed;
+  }
   setExternalChatbox(v: boolean): void {
     if (this.externalChatbox !== v) {
       log.info('[osc] externalChatbox =', v);
     }
     this.externalChatbox = v;
+    // The other tool owns the chatbox now: not even a held clear may leave.
+    if (v) this.dropHeld();
   }
   isExternalChatbox(): boolean {
     return this.externalChatbox;
@@ -83,6 +116,9 @@ export class OscManager extends EventEmitter {
 
   setPaused(p: boolean): void {
     this.paused = p;
+    // Dropped for good, so resuming can't bring old text back. A held clear
+    // stays: it is what empties the chatbox.
+    if (p && this.held?.msg !== '') this.dropHeld();
     this.emit('paused', p);
   }
   isPaused(): boolean {
@@ -223,22 +259,9 @@ export class OscManager extends EventEmitter {
     return { ...this.audio };
   }
 
-  static clamp(text: string): string {
-    return OscManager.clampTo(text, OscManager.MAX_LEN);
-  }
-
-  /** Clamp to `max` UTF-16 units — what VRChat actually counts (its 144 limit
-   *  is C# string.Length). Counting codepoints let emoji / astral glyphs
-   *  overshoot, so VRChat cut the END off the message — lyric tails were the
-   *  first casualty. Never splits a surrogate pair. */
+  /** Clamp to `max` UTF-16 units (see clampUnits). */
   static clampTo(text: string, max: number): string {
-    if (text.length <= max) return text;
-    let out = '';
-    for (const ch of text) {
-      if (out.length + ch.length > max) break;
-      out += ch;
-    }
-    return out;
+    return clampUnits(text, max);
   }
 
   private ensureClient(): Client {
@@ -262,15 +285,63 @@ export class OscManager extends EventEmitter {
     if (this.externalChatbox) {
       return Promise.resolve();
     }
-    // Apply markdown-ish Unicode text effects first (so *bold* etc. become
-    // non-ASCII glyphs that the font transform then leaves alone), then the
-    // font style. Both are no-ops when their setting is off.
-    const effected = this.chatboxMarkdown ? applyTextEffects(text) : text;
-    const styled = transformFont(effected, this.chatboxFont);
-    return this.writeChatbox(OscManager.clamp(styled), sendImmediately, playSound);
+    const styled = styleChatbox(text, { font: this.chatboxFont, markdown: this.chatboxMarkdown });
+    const msg = this.pill ? pillChatbox(styled, this.pill) : clampChatbox(styled);
+    return this.limitChatbox({ msg, sendImmediately, playSound });
   }
 
-  private writeChatbox(msg: string, sendImmediately: boolean, playSound: boolean): Promise<void> {
+  /** Send now if VRChat will accept it, otherwise hold it until it will. Only
+   *  the newest message is held. Holding resolves right away so the live loop
+   *  never waits seconds for a slot. */
+  private limitChatbox(next: ChatboxMessage): Promise<void> {
+    // `next` replaces whatever was waiting but keeps its sound. A clear stays
+    // silent: the message that wanted the sound is gone.
+    const playSound = next.playSound || (next.msg !== '' && !!this.held?.playSound);
+    this.dropHeld();
+    const message = { ...next, playSound };
+    const wait = this.chatboxWaitMs();
+    if (wait <= 0) return this.writeChatbox(message);
+    this.held = message;
+    this.armHeldTimer(wait);
+    return Promise.resolve();
+  }
+
+  /** Milliseconds until VRChat accepts another chatbox message (0 = now).
+   *  Monotonic, so a change to the PC's clock can't stall or skip the limit. */
+  private chatboxWaitMs(): number {
+    const now = performance.now();
+    this.chatboxTimes = this.chatboxTimes.filter((at) => now - at < CHATBOX_WINDOW_MS);
+    const oldest = this.chatboxTimes[0];
+    if (oldest === undefined || this.chatboxTimes.length < CHATBOX_LIMIT) return 0;
+    return oldest + CHATBOX_WINDOW_MS - now;
+  }
+
+  private armHeldTimer(wait: number): void {
+    this.heldTimer = setTimeout(() => this.sendHeld(), Math.ceil(wait));
+    this.heldTimer.unref(); // never keep the app open just for this
+  }
+
+  private sendHeld(): void {
+    const message = this.held;
+    if (!message) return;
+    const wait = this.chatboxWaitMs();
+    if (wait > 0) {
+      this.armHeldTimer(wait); // timers can fire a hair early
+      return;
+    }
+    this.dropHeld();
+    // Its caller is long gone, so a failure can only be logged.
+    this.writeChatbox(message).catch((e) => log.warn('[osc] held chatbox send failed:', e));
+  }
+
+  private dropHeld(): void {
+    if (this.heldTimer) clearTimeout(this.heldTimer);
+    this.heldTimer = null;
+    this.held = null;
+  }
+
+  private writeChatbox({ msg, sendImmediately, playSound }: ChatboxMessage): Promise<void> {
+    this.chatboxTimes.push(performance.now());
     this.sent++;
     this.totalSent++;
     // /chatbox/input is "s b b": string body + ~16 bytes for address + tags.
@@ -369,6 +440,7 @@ export class OscManager extends EventEmitter {
   }
 
   close(): void {
+    this.dropHeld();
     this.closeClient();
     this.closeServer();
   }

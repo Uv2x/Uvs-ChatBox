@@ -5,7 +5,7 @@
 // and renders these by featureModule id.
 
 import { useEffect, useState } from 'react';
-import type { AppSettings } from '../shared/types';
+import type { Action, AppSettings } from '../shared/types';
 import { whisperCapture } from './whisperCapture';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 import { NumberField } from './fields';
@@ -140,7 +140,7 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
   const save = (next: Partial<NonNullable<AppSettings['voiceCommands']>>) =>
     onPersist({ ...settings, voiceCommands: { ...cfg, ...next } });
 
-  const updateCmd = (id: string, patch: { match?: string }) =>
+  const updateCmd = (id: string, patch: { match?: string; actions?: Action[] }) =>
     save({ commands: cfg.commands.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
   const removeCmd = (id: string) => save({ commands: cfg.commands.filter((c) => c.id !== id) });
   const addCmd = () =>
@@ -150,7 +150,7 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
         {
           id: 'vc_' + Math.random().toString(36).slice(2, 8),
           match: '',
-          actions: [{ kind: 'sendText', text: 'hi' }],
+          actions: [{ kind: 'sendText', text: '' }],
         },
       ],
     });
@@ -179,33 +179,38 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
             />
           </Field>
           <p className="small muted">
-            Complex action sequences can be edited in <code>settings.json</code> (sendText,
-            setStatus, clearChatbox, …).
+            Say it, then the command: &quot;{cfg.wakeWord || 'uvy'}, set status AFK&quot;. Leave it
+            empty and commands work without it.
           </p>
         </FeatSection>
 
-        <FeatSection title="Commands">
+        <FeatSection title="Commands" wide>
           <div className="vc-list">
             {cfg.commands.map((c) => (
-              <div className="vc-row row" key={c.id}>
-                <input
-                  className="grow"
-                  type="text"
-                  placeholder='Match after the wake word, e.g. "set status afk"'
-                  value={c.match}
-                  onChange={(e) => updateCmd(c.id, { match: e.target.value })}
+              <div className="vc-cmd" key={c.id}>
+                <div className="vc-row row">
+                  <input
+                    className="grow"
+                    type="text"
+                    aria-label="Words to say"
+                    placeholder='What you say, e.g. "set status afk"'
+                    value={c.match}
+                    onChange={(e) => updateCmd(c.id, { match: e.target.value })}
+                  />
+                  <button
+                    className="btn ghost tiny"
+                    onClick={() => removeCmd(c.id)}
+                    aria-label="Remove command"
+                    title="Remove command"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <ActionList
+                  settings={settings}
+                  actions={c.actions as Action[]}
+                  onChange={(actions) => updateCmd(c.id, { actions })}
                 />
-                <span className="small muted">
-                  {(c.actions as { kind: string }[]).map((a) => a.kind).join(', ') ||
-                    '(no actions)'}
-                </span>
-                <button
-                  className="btn ghost tiny"
-                  onClick={() => removeCmd(c.id)}
-                  aria-label="Remove command"
-                >
-                  ✕
-                </button>
               </div>
             ))}
             {cfg.commands.length === 0 && <p className="fs-empty">No commands yet.</p>}
@@ -219,6 +224,202 @@ export function VoiceCommandsPanel(props: { settings: AppSettings; onPersist: Pe
       </FeatGrid>
     </div>
   );
+}
+
+/** What a voice command can do, in the order of the menu. */
+const ACTION_LABELS: Partial<Record<Action['kind'], string>> = {
+  sendText: 'Send a message',
+  setStatus: 'Set status',
+  clearChatbox: 'Clear the chatbox',
+  switchProfile: 'Switch profile',
+  setParameter: 'Set avatar parameter',
+  delay: 'Wait',
+};
+const PARAM_PREFIX = '/avatar/parameters/';
+
+function newAction(kind: Action['kind'], s: AppSettings): Action {
+  switch (kind) {
+    case 'setStatus':
+      return { kind, statusId: s.statuses[0]?.id ?? '' };
+    case 'switchProfile':
+      return { kind, profileId: s.profiles[0]?.id ?? '' };
+    case 'setParameter':
+      return { kind, address: PARAM_PREFIX, value: true, valueType: 'bool' };
+    case 'delay':
+      return { kind, ms: 1000 };
+    case 'clearChatbox':
+      return { kind };
+    default:
+      return { kind: 'sendText', text: '' };
+  }
+}
+
+/** The steps of one voice command, run from top to bottom. */
+function ActionList(props: {
+  settings: AppSettings;
+  actions: Action[];
+  onChange: (next: Action[]) => void;
+}) {
+  const { settings, actions, onChange } = props;
+  const set = (i: number, a: Action) => onChange(actions.map((x, n) => (n === i ? a : x)));
+  return (
+    <div className="vc-steps">
+      {actions.map((a, i) => (
+        <div className="vc-step row" key={i}>
+          <select
+            aria-label={`Step ${i + 1}`}
+            value={a.kind}
+            onChange={(e) => set(i, newAction(e.target.value as Action['kind'], settings))}
+          >
+            {/* Written by hand in settings.json: shown, and kept. */}
+            {!ACTION_LABELS[a.kind] && <option value={a.kind}>{a.kind}</option>}
+            {Object.entries(ACTION_LABELS).map(([kind, label]) => (
+              <option key={kind} value={kind}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <ActionFields settings={settings} action={a} onChange={(next) => set(i, next)} />
+          <button
+            className="btn ghost tiny"
+            aria-label="Remove step"
+            title="Remove step"
+            onClick={() => onChange(actions.filter((_, n) => n !== i))}
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+      <button
+        className="btn ghost tiny"
+        onClick={() => onChange([...actions, newAction('sendText', settings)])}
+      >
+        + Add step
+      </button>
+    </div>
+  );
+}
+
+function ActionFields(props: {
+  settings: AppSettings;
+  action: Action;
+  onChange: (a: Action) => void;
+}) {
+  const { settings, action: a, onChange } = props;
+  if (a.kind === 'sendText') {
+    return (
+      <input
+        className="grow"
+        type="text"
+        aria-label="Message"
+        placeholder="Message to send"
+        value={a.text}
+        onChange={(e) => onChange({ ...a, text: e.target.value })}
+      />
+    );
+  }
+  if (a.kind === 'setStatus') {
+    return (
+      <select
+        className="grow"
+        aria-label="Status"
+        value={a.statusId}
+        onChange={(e) => onChange({ ...a, statusId: e.target.value })}
+      >
+        {!settings.statuses.some((s) => s.id === a.statusId) && (
+          <option value={a.statusId}>(deleted status)</option>
+        )}
+        {settings.statuses.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.icon} {s.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if (a.kind === 'switchProfile') {
+    return (
+      <select
+        className="grow"
+        aria-label="Profile"
+        value={a.profileId}
+        onChange={(e) => onChange({ ...a, profileId: e.target.value })}
+      >
+        {!settings.profiles.some((p) => p.id === a.profileId) && (
+          <option value={a.profileId}>(deleted profile)</option>
+        )}
+        {settings.profiles.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  if (a.kind === 'setParameter') {
+    const name = a.address.startsWith(PARAM_PREFIX)
+      ? a.address.slice(PARAM_PREFIX.length)
+      : a.address;
+    return (
+      <>
+        <input
+          className="grow mono"
+          type="text"
+          aria-label="Parameter name"
+          placeholder="Parameter name"
+          value={name}
+          onChange={(e) => {
+            const v = e.target.value.trim();
+            onChange({ ...a, address: v.startsWith('/') ? v : PARAM_PREFIX + v });
+          }}
+        />
+        <select
+          aria-label="Parameter type"
+          value={a.valueType}
+          onChange={(e) => {
+            const valueType = e.target.value as typeof a.valueType;
+            onChange({ ...a, valueType, value: valueType === 'bool' ? true : 1 });
+          }}
+        >
+          <option value="bool">On / off</option>
+          <option value="int">Whole number</option>
+          <option value="float">Decimal</option>
+        </select>
+        {a.valueType === 'bool' ? (
+          <select
+            aria-label="Value"
+            value={a.value ? '1' : '0'}
+            onChange={(e) => onChange({ ...a, value: e.target.value === '1' })}
+          >
+            <option value="1">On</option>
+            <option value="0">Off</option>
+          </select>
+        ) : (
+          <NumberField
+            aria-label="Value"
+            step={a.valueType === 'float' ? 0.1 : 1}
+            value={Number(a.value)}
+            onCommit={(value) => onChange({ ...a, value })}
+          />
+        )}
+      </>
+    );
+  }
+  if (a.kind === 'delay') {
+    return (
+      <label className="row grow">
+        <NumberField
+          min={1}
+          max={60}
+          aria-label="Seconds to wait"
+          value={Math.round(a.ms / 1000)}
+          onCommit={(sec) => onChange({ ...a, ms: sec * 1000 })}
+        />
+        seconds
+      </label>
+    );
+  }
+  return <span className="grow" />;
 }
 
 // ---------- Whisper STT (Phase 2b) ----------------------------------------

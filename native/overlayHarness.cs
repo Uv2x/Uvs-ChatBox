@@ -200,6 +200,16 @@ public static class UvOverlay {
       Emit("ERR\topenvr_api.dll not loadable"); return;
     }
     EVRInitError ie = EVRInitError.None;
+    // A Background app never starts SteamVR, an Overlay app does. So ask as
+    // Background first: SteamVR may have closed since the app last looked.
+    OpenVR.Init(ref ie, EVRApplicationType.VRApplication_Background);
+    if (ie != EVRInitError.None) {
+      if (ie == EVRInitError.Init_NoServerForBackgroundApp) Emit("NOSERVER");
+      else Emit("ERR\tinit " + ie);
+      return;
+    }
+    OpenVR.Shutdown();
+    ie = EVRInitError.None;
     OpenVR.Init(ref ie, EVRApplicationType.VRApplication_Overlay);
     if (ie != EVRInitError.None) { Emit("ERR\tinit " + ie); return; }
     var ov = OpenVR.Overlay;

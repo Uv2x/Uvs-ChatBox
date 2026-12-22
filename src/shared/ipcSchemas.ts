@@ -43,6 +43,7 @@ export const ActionSchema = z.discriminatedUnion('kind', [
     bypassDedupe: z.boolean().optional(),
     pinKey: z.string().max(256).optional(),
     noPin: z.boolean().optional(),
+    pinForMs: z.number().int().min(0).max(86_400_000).optional(),
   }),
   z.object({ kind: z.literal('setStatus'), statusId: z.string().min(1).max(128) }),
   z.object({

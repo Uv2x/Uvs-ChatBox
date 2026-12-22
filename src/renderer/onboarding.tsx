@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useModal } from './modal';
 import type { AppSettings } from '../shared/types';
 
 /** Onboarding tour — a modal walking new users through the basics so they
@@ -23,24 +24,24 @@ export function OnboardingTour(props: {
             <b> Send</b>, and it appears above your avatar.
           </p>
           <p>
-            This quick tour shows the four things to set up first. Skip anytime — you can reopen it
-            from the Settings tab.
+            This quick tour shows what to set up first. Skip it if you like: you can reopen it from
+            the Settings page.
           </p>
         </>
       ),
     },
     {
-      title: '1. OSC connection',
+      title: '1. Turn on OSC in VRChat',
       body: (
         <>
           <p>
-            The defaults usually just work: <b>127.0.0.1 : 9000</b> for sending,
-            <b> :9001</b> for listening. VRChat needs OSC enabled in its launch options (it is by
-            default).
+            In VRChat, open the <b>Action Menu → Options → OSC</b> and set it to <b>Enabled</b>.
+            VRChat remembers it, so you do this once.
           </p>
           <p>
-            Switch to the <b>Connection</b> tab to change them if you've moved VRChat to another
-            machine.
+            Playing on this PC? The address is already right. Playing on a standalone Quest? Enter
+            its address on the <b>Connection</b> page. If nothing arrives, <b>System Check</b> tells
+            you what is wrong.
           </p>
         </>
       ),
@@ -50,28 +51,26 @@ export function OnboardingTour(props: {
       body: (
         <>
           <p>
-            The <b>Features</b> tab lists every chatbox module — Now Playing, Clock, PC Components,
-            etc. Each one has a toggle at the top of its panel. Enable the ones you want; reorder
-            them with ▲▼.
+            Open <b>Features</b> on the left: Now Playing, Clock, PC Components and more. Each page
+            has a switch at the top.
           </p>
           <p>
-            Then click <b>▶ Start Live Updates</b> on the left panel to begin broadcasting. The
-            chatbox preview shows exactly what'll be sent.
+            Then press <b>Start live updates</b> on the <b>Control</b> page. The preview there shows
+            exactly what others see.
           </p>
         </>
       ),
     },
     {
-      title: '3. AI Personality (optional)',
+      title: '3. Your own lines',
       body: (
         <>
           <p>
-            Features → <b>🎭 AI Personality</b> presets (Chill, Anime, Cozy, Cyber, Minimal) — each
-            one ships its own phrase pack and status text, so your chatbox has a consistent voice
-            without you writing every line.
+            Write a message on the <b>Control</b> page and press <b>Save</b> to keep it. Saved
+            messages and statuses like AFK or Busy are on the <b>Status</b> page.
           </p>
           <p>
-            Add your own lines any time from <b>Status → Saved Messages</b>.
+            <b>Features → AI Personality</b> adds ready-made lines in a style you like.
           </p>
         </>
       ),
@@ -80,16 +79,16 @@ export function OnboardingTour(props: {
       title: "You're set",
       body: (
         <>
-          <p>That's enough to get going. Other features worth exploring later:</p>
+          <p>Worth a look later, all under Features:</p>
           <ul style={{ paddingLeft: 20, lineHeight: 1.7 }}>
             <li>
-              🎙️ <b>Speech-to-Text</b> — dictate messages
+              🎙️ <b>Speech-to-Text</b>: talk instead of typing
             </li>
             <li>
-              ✨ <b>Reactive UI</b> — chatbox lights up with your voice
+              👋 <b>Friend Alerts</b>: know when a friend joins your world
             </li>
             <li>
-              🪄 <b>Magic-Chatbox preset</b> — Settings → "Chatbox Font" → one click to apply
+              🎶 <b>Music Through Mic</b>: let others hear your music
             </li>
           </ul>
         </>
@@ -105,22 +104,22 @@ export function OnboardingTour(props: {
     onClose();
   };
 
-  // Allow Esc to skip.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') finish();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const card = useModal(finish);
 
   const cur = steps[step]!;
   const isLast = step === steps.length - 1;
 
   return (
     <div className="onb-backdrop" onClick={finish}>
-      <div className="onb-card" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={card}
+        tabIndex={-1}
+        className="onb-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onb-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="onb-progress">
           {steps.map((_, i) => (
             <span
@@ -129,8 +128,12 @@ export function OnboardingTour(props: {
             />
           ))}
         </div>
-        <h2 className="onb-title">{cur.title}</h2>
-        <div className="onb-body">{cur.body}</div>
+        <h2 id="onb-title" className="onb-title">
+          {cur.title}
+        </h2>
+        <div className="onb-body" aria-live="polite">
+          {cur.body}
+        </div>
         <div className="onb-actions">
           <button className="btn ghost tiny" onClick={finish}>
             Skip tour

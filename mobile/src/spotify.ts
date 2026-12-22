@@ -20,6 +20,7 @@
 
 import { CapacitorHttp } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
+import { readSecret, writeSecret } from './secureStore';
 
 const AUTH_URL = 'https://accounts.spotify.com/authorize';
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
@@ -49,6 +50,38 @@ function set(k: string, v: string | null): void {
   } catch {
     /* ignore */
   }
+}
+
+/** The sign-in. In the Keychain, with a copy in memory while the app runs. */
+interface Session {
+  access: string;
+  refresh: string;
+  /** When `access` runs out (ms). */
+  exp: number;
+}
+const SESSION = 'spotify.session';
+let session: Session | null = null;
+
+async function keep(next: Session | null): Promise<void> {
+  session = next;
+  await writeSecret(SESSION, next && JSON.stringify(next));
+}
+
+/** Read the saved sign-in at start. True when there is one. */
+export async function init(): Promise<boolean> {
+  try {
+    const saved = await readSecret(SESSION);
+    if (saved) session = JSON.parse(saved) as Session;
+    // Older versions kept it in plain storage: move it.
+    const refresh = get(K.refresh);
+    if (!session && refresh) {
+      await keep({ access: get(K.access) ?? '', refresh, exp: Number(get(K.exp)) || 0 });
+    }
+    for (const k of [K.access, K.refresh, K.exp]) set(k, null);
+  } catch (e) {
+    console.warn('[spotify] saved sign-in could not be read:', e);
+  }
+  return isConnected();
 }
 
 function base64url(bytes: ArrayBuffer): string {
@@ -82,7 +115,7 @@ export function getClientId(): string {
   return get(K.client) ?? '';
 }
 export function isConnected(): boolean {
-  return !!get(K.refresh);
+  return !!session?.refresh;
 }
 
 export async function connect(clientId: string): Promise<void> {
@@ -101,10 +134,13 @@ export async function connect(clientId: string): Promise<void> {
   await Browser.open({ url: `${AUTH_URL}?${params.toString()}` });
 }
 
-function storeTokens(d: TokenResponse): void {
-  if (d.access_token) set(K.access, d.access_token);
-  if (d.refresh_token) set(K.refresh, d.refresh_token);
-  set(K.exp, String(Date.now() + (d.expires_in ?? 3600) * 1000 - 60_000));
+/** Spotify doesn't always send a new refresh token: then the old one stays. */
+async function storeTokens(d: TokenResponse): Promise<void> {
+  await keep({
+    access: d.access_token ?? '',
+    refresh: d.refresh_token ?? session?.refresh ?? '',
+    exp: Date.now() + (d.expires_in ?? 3600) * 1000 - 60_000,
+  });
 }
 
 /** Called when the app is re-opened via the uvschatbox://spotify-callback URL. */
@@ -132,12 +168,12 @@ export async function handleRedirect(url: string): Promise<boolean> {
   });
   set(K.verifier, null);
   if (res.status !== 200) return false;
-  storeTokens(res.data as TokenResponse);
+  await storeTokens(res.data as TokenResponse);
   return true;
 }
 
 async function refresh(): Promise<boolean> {
-  const rt = get(K.refresh);
+  const rt = session?.refresh;
   const clientId = getClientId();
   if (!rt || !clientId) return false;
   const res = await CapacitorHttp.post({
@@ -146,16 +182,15 @@ async function refresh(): Promise<boolean> {
     data: { grant_type: 'refresh_token', refresh_token: rt, client_id: clientId },
   });
   if (res.status !== 200) return false;
-  storeTokens(res.data as TokenResponse);
+  await storeTokens(res.data as TokenResponse);
   return true;
 }
 
 async function accessToken(): Promise<string | null> {
-  const exp = Number(get(K.exp) ?? 0);
-  if (!get(K.access) || Date.now() > exp) {
+  if (!session?.access || Date.now() > session.exp) {
     if (!(await refresh())) return null;
   }
-  return get(K.access);
+  return session?.access ?? null;
 }
 
 export interface NowPlaying {
@@ -178,9 +213,7 @@ export async function getCurrentTrack(): Promise<NowPlaying | null> {
   return { title: d.item.name ?? '', artist, playing: !!d.is_playing };
 }
 
-export function disconnect(): void {
-  set(K.access, null);
-  set(K.refresh, null);
-  set(K.exp, null);
+export async function disconnect(): Promise<void> {
   set(K.verifier, null);
+  await keep(null);
 }

@@ -9,6 +9,7 @@ import type {
   InstanceEvent,
 } from '../shared/types';
 import { ScheduledSendsPanel } from './scheduled';
+import { sendProblem } from './sendResult';
 
 /**
  * Control surface: connection health, profile switcher, panic switch,
@@ -23,6 +24,8 @@ export function ControlPanel(props: {
   settings: AppSettings;
   onPersist: (s: AppSettings) => void;
   flash: (m: string) => void;
+  /** Puts text in the message box. */
+  onUseText: (text: string) => void;
   /** Maison layout: one card with availability, profile and More tools
    *  (the hero holds the connection state and the Pause button). */
   lux?: {
@@ -268,7 +271,9 @@ export function ControlPanel(props: {
             {paused ? 'Resume sending' : 'Pause all sending'}
           </button>
         )}
-        {settings.ai?.enabled && <AiGenerateRow settings={settings} flash={flash} />}
+        {settings.ai?.enabled && (
+          <AiGenerateRow settings={settings} flash={flash} onUse={props.onUseText} />
+        )}
         <hr className="ctl-rule" />
         {moreTools}
       </div>
@@ -314,7 +319,9 @@ export function ControlPanel(props: {
       {/* ✨ AI generator — one-click "suggest me a chatbox line". When AI
           is on, the button fires generateLine + pipes the result into the
           manual textarea (you can edit before sending) or sends directly. */}
-      {settings.ai?.enabled && <AiGenerateRow settings={settings} flash={flash} />}
+      {settings.ai?.enabled && (
+        <AiGenerateRow settings={settings} flash={flash} onUse={props.onUseText} />
+      )}
 
       {moreTools}
     </div>
@@ -328,8 +335,13 @@ export function ControlPanel(props: {
  *               so it joins the cycle like any other manual send.
  *  Picks up music / status / world context from main so the model can
  *  reference what's actually happening. */
-function AiGenerateRow(props: { settings: AppSettings; flash: (m: string) => void }) {
-  const { settings, flash } = props;
+function AiGenerateRow(props: {
+  settings: AppSettings;
+  flash: (m: string) => void;
+  /** Put the line in the message box. */
+  onUse: (text: string) => void;
+}) {
+  const { settings, flash, onUse } = props;
   const [busy, setBusy] = useState(false);
   const [last, setLast] = useState<string>('');
 
@@ -361,9 +373,12 @@ function AiGenerateRow(props: { settings: AppSettings; flash: (m: string) => voi
         disabled={busy}
         onClick={async () => {
           const text = await fetchLine();
-          if (text) flash(`Suggested: ${text} — copy below`);
+          if (text) {
+            onUse(text);
+            flash('Suggestion added to your message: edit it, then Send');
+          }
         }}
-        title="Generate a line and show it here"
+        title="Write a line and put it in your message box"
       >
         {busy ? '…' : 'Suggest'}
       </button>
@@ -373,8 +388,9 @@ function AiGenerateRow(props: { settings: AppSettings; flash: (m: string) => voi
         onClick={async () => {
           const text = await fetchLine();
           if (text) {
-            await window.chatbox.sendMessage(text);
-            flash(`Sent: ${text}`);
+            const problem = sendProblem(await window.chatbox.sendMessage(text));
+            if (problem) onUse(text); // don't lose it
+            flash(problem || `Sent: ${text}`);
           }
         }}
         title="Generate + send immediately (joins the live cycle)"

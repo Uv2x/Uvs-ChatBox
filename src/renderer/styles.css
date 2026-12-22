@@ -364,13 +364,13 @@ body::before {
   background: rgba(255, 255, 255, 0.02);
 }
 .hmd-pill.on {
-  color: #6dffb1;
-  border-color: #1d6a44;
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
   background: rgba(60, 240, 150, 0.1);
 }
 .hmd-pill.off {
-  color: #ffc266;
-  border-color: #6a4a1d;
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
   background: rgba(255, 194, 102, 0.08);
 }
 .hmd-pill.na {
@@ -398,7 +398,7 @@ body::before {
   line-height: 1.2;
 }
 .ka-hint {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
   letter-spacing: 0.5px;
 }
@@ -413,7 +413,7 @@ body::before {
 }
 .ka-pill {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   padding: 4px 10px;
@@ -465,7 +465,7 @@ body::before {
   min-width: 200px;
 }
 .module-inline .hint {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
   flex-basis: 100%;
 }
@@ -541,7 +541,7 @@ body::before {
 }
 .persona-desc {
   font-size: 11px;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted), var(--text) 35%);
   line-height: 1.35;
 }
 
@@ -610,7 +610,7 @@ body::before {
   font-size: 12px;
 }
 .theme-row-key {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -803,8 +803,8 @@ body::before {
 .just-sent {
   margin-top: 10px;
   padding: 8px 12px;
-  border: 1px solid rgba(110, 240, 170, 0.3);
-  background: linear-gradient(180deg, rgba(40, 90, 60, 0.2), rgba(20, 40, 30, 0.3));
+  border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
   border-radius: 8px;
   display: flex;
   align-items: center;
@@ -812,15 +812,15 @@ body::before {
   animation: justSentFade 0.25s ease-out;
 }
 .just-sent .js-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
-  color: #6dffb1;
+  color: var(--ok);
   white-space: nowrap;
 }
 .just-sent .js-text {
   font-size: 14px;
-  color: #f4f4ff;
+  color: var(--text);
   word-break: break-word;
   flex: 1;
 }
@@ -942,8 +942,8 @@ body::before {
   animation: micPulse 1.2s ease-in-out infinite;
 }
 .btn.mic.err {
-  border-color: #ff5a4a;
-  color: #ff8b8b;
+  border-color: var(--danger);
+  color: var(--danger);
 }
 @keyframes micPulse {
   0%,
@@ -1003,7 +1003,7 @@ body::before {
   width: 24px;
   height: 22px;
   cursor: pointer;
-  font-size: 9px;
+  font-size: 11px;
 }
 .order-btns button:hover {
   color: var(--accent-2);
@@ -1031,7 +1031,7 @@ body::before {
 .hint {
   display: block;
   margin-top: 5px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -1256,7 +1256,7 @@ body::before {
 }
 .hud-target {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 2px;
   color: var(--accent-3);
   border: 1px solid var(--line);
@@ -1316,7 +1316,7 @@ body::before {
   color: var(--accent-2);
 }
 .tele-sub {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
 }
 .spark {
@@ -1340,7 +1340,7 @@ body::before {
   background: var(--panel);
 }
 .metric-label {
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--muted);
 }
@@ -1438,7 +1438,7 @@ body::before {
 .seg-btn.on {
   background: var(--accent-3);
   border-color: var(--accent-3);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 /* battery */
@@ -1657,7 +1657,7 @@ body::before {
   box-shadow: 0 0 10px var(--danger);
 }
 .ctl-conn {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--muted);
 }
@@ -1707,7 +1707,7 @@ body::before {
 .status-btn.on {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   box-shadow: var(--glow);
 }
 .phrase-btn {
@@ -1730,7 +1730,7 @@ body::before {
   position: absolute;
   top: 3px;
   right: 5px;
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -1759,7 +1759,7 @@ body::before {
 .monitor {
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #050409;
+  background: var(--bg-2);
   overflow: hidden;
 }
 .mon-row {
@@ -1819,29 +1819,29 @@ body::before {
 
 /* OLED: pure blacks everywhere. Removes the gradient body wash so the only
  * visible color is content text — the entire UI sits on a true #000 field. */
-:root[data-oled='1'] {
+:root[data-oled='1'][data-theme-dark='1'] {
   --bg: #000000;
   --bg-2: #000000;
   --panel: #050505;
   --panel-2: #0a0a0a;
   --glow: none;
 }
-:root[data-oled='1'] body {
+:root[data-oled='1'][data-theme-dark='1'] body {
   background: #000 !important;
 }
-:root[data-oled='1'] body::before {
+:root[data-oled='1'][data-theme-dark='1'] body::before {
   display: none !important;
 }
-:root[data-oled='1'] .panel,
-:root[data-oled='1'] .hud,
-:root[data-oled='1'] .topbar {
+:root[data-oled='1'][data-theme-dark='1'] .panel,
+:root[data-oled='1'][data-theme-dark='1'] .hud,
+:root[data-oled='1'][data-theme-dark='1'] .topbar {
   background: #060606 !important;
   border-color: #1a1a1a !important;
 }
-:root[data-oled='1'] .panel::after {
+:root[data-oled='1'][data-theme-dark='1'] .panel::after {
   display: none;
 }
-:root[data-oled='1'] .logo {
+:root[data-oled='1'][data-theme-dark='1'] .logo {
   animation: none;
 }
 
@@ -1859,6 +1859,16 @@ body::before {
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   backdrop-filter: blur(20px) saturate(160%);
+}
+:root[data-acrylic='1'][data-theme-dark='0'] body {
+  background: linear-gradient(135deg, #efe4d2 0%, #e6e6dc 50%, #f0dfd6 100%) !important;
+}
+:root[data-acrylic='1'][data-theme-dark='0'] .panel,
+:root[data-acrylic='1'][data-theme-dark='0'] .hud,
+:root[data-acrylic='1'][data-theme-dark='0'] .ctl-head,
+:root[data-acrylic='1'][data-theme-dark='0'] .topbar {
+  background: rgba(255, 253, 248, 0.6) !important;
+  border-color: rgba(60, 45, 20, 0.14) !important;
 }
 :root[data-acrylic='1'] #app-bg {
   opacity: 1;
@@ -1914,7 +1924,6 @@ body::before {
 :root[data-minimal='1'] .hud-scan,
 :root[data-minimal='1'] .monitor,
 :root[data-minimal='1'] .hud,
-:root[data-minimal='1'] .statusbar,
 :root[data-minimal='1'] .sub {
   display: none !important;
 }
@@ -1948,8 +1957,10 @@ body::before {
 /* Note: a .preview light-theme override already lives above at line 611
  * (set to #f8fafc / teal). The duplicate dark "Paper" override here was
  * conflicting with the transparent-preview bubble — removed. */
-:root[data-theme-dark='0'] .monitor {
-  background: #1c1b1a;
+:root[data-theme-dark='0'] .sp-label,
+:root[data-theme-dark='0'] .var-chip,
+:root[data-theme-dark='0'] .mon-addr {
+  color: var(--accent);
 }
 :root[data-theme-dark='0'] body::before {
   opacity: 0.4;
@@ -1994,7 +2005,7 @@ body::before {
   color: var(--text);
 }
 .set-hint {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
 }
 .set-num-row {
@@ -2047,7 +2058,7 @@ body::before {
   border: 1px dashed var(--line);
 }
 .sp-label {
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 1px;
   color: var(--accent-2);
 }
@@ -2318,7 +2329,7 @@ body::before {
   letter-spacing: 0.5px;
   background: rgba(255, 180, 60, 0.18);
   border: 1px solid rgba(255, 180, 60, 0.55);
-  color: #ffc870;
+  color: var(--warn);
 }
 
 /* === Emoji / Kaomoji picker ===================================== */
@@ -2383,6 +2394,29 @@ body::before {
 }
 
 /* ---- VRCOSC-ported panels ---- */
+.vc-cmd {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vc-steps {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-left: 18px;
+}
+.vc-step {
+  align-self: stretch;
+  flex-wrap: wrap;
+}
+.vc-step > select {
+  flex: 0 0 auto;
+  width: auto;
+}
+.vc-step > .grow {
+  min-width: 140px;
+}
 .vc-list,
 .clip-list {
   display: flex;
@@ -2555,6 +2589,7 @@ code,
   font-size: 12px;
 }
 code {
+  color: color-mix(in srgb, currentcolor, var(--text) 30%);
   background: var(--elev);
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -2735,7 +2770,7 @@ code {
 }
 .seg-btn.on {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   box-shadow: 0 1px 8px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
@@ -2904,7 +2939,7 @@ body::before {
   text-shadow: none;
 }
 .sub {
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* ---- bars: solid, hairline-separated ---- */
@@ -3067,7 +3102,7 @@ body::before {
 }
 .seg-btn.on {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
   box-shadow: none;
 }
 
@@ -3215,7 +3250,7 @@ textarea:focus,
   animation: none;
 }
 .sb-brand .sub {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.3px;
 }
 .sb-brand .logo-img {
@@ -3350,7 +3385,7 @@ textarea:focus,
 /* Features sub-nav slides open under the Features sidebar item. */
 .sb-caret {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--muted);
 }
 .sb-sub {
@@ -3506,7 +3541,7 @@ textarea:focus,
   border-radius: 12px;
   font-size: 12px;
   line-height: 1.55;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted), var(--text) 35%);
   background: color-mix(in srgb, var(--text) 3%, transparent);
   border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
 }
@@ -3523,17 +3558,15 @@ textarea:focus,
    EMOJI PICKER — window + tab fix (final override).
    - position: fixed so the popup escapes the .grid scroll clip
      (it was getting cut off when opening upward near the panel top).
+     emojiPicker.tsx puts it next to its button.
    - tabs WRAP so all 8 categories (incl. Hearts, Kisses) are always
      visible instead of scrolling off the right edge.
    ============================================================ */
 .emoji-pop {
   position: fixed;
-  left: 20px;
-  bottom: 64px;
-  top: auto;
   right: auto;
+  bottom: auto;
   width: min(360px, calc(100vw - 40px));
-  max-height: min(440px, calc(100vh - 120px));
   background: var(--panel-2, #1e1c2a);
   backdrop-filter: none;
   border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);

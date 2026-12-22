@@ -48,6 +48,8 @@ export interface OverlayConfig {
  *  every few seconds. */
 const RETRY_MIN_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
+/** SteamVR takes a while to close, and connecting meanwhile reopens it. */
+const AFTER_QUIT_MS = 25_000;
 
 export class OverlayService extends EventEmitter {
   private ps: ChildProcessWithoutNullStreams | null = null;
@@ -71,6 +73,11 @@ export class OverlayService extends EventEmitter {
 
   isRunning(): boolean {
     return this.ps !== null;
+  }
+
+  /** Up and showing in VR (a running harness may still be starting). */
+  isReady(): boolean {
+    return this.ready;
   }
 
   /** The mode the running process was spawned with (mode changes need a restart
@@ -182,6 +189,7 @@ export class OverlayService extends EventEmitter {
     );
     this.ps = ps;
     let wasReady = false;
+    let noServer = false;
     // Per process: a stopped harness still flushing output must not feed
     // (or be mistaken for) its replacement.
     let buf = '';
@@ -195,6 +203,11 @@ export class OverlayService extends EventEmitter {
       for (const raw of lines) {
         const line = raw.trim();
         if (line === 'READY') wasReady = true;
+        if (line === 'NOSERVER') {
+          noServer = true;
+          this.setProblem('Waiting for SteamVR', false);
+          continue;
+        }
         if (line) this.onLine(line);
       }
     });
@@ -209,8 +222,10 @@ export class OverlayService extends EventEmitter {
       if (this.ps !== ps) return; // stopped on purpose, or already replaced
       this.ps = null;
       this.ready = false;
-      if (wasReady) {
+      if (wasReady || noServer) {
         this.failures = 0;
+        this.retryAt = Date.now() + AFTER_QUIT_MS;
+        if (!this.lastErr) this.lastErr = 'Waiting for SteamVR';
       } else {
         // Died before it ever showed (init/compile error): back off.
         this.failures++;

@@ -15,6 +15,7 @@ import type {
   ConnStatus,
   SttPushEvent,
   UpdateStatus,
+  SendResult,
 } from '../shared/types';
 
 export interface LiveUpdatePayload {
@@ -44,12 +45,16 @@ export interface ChatboxApi {
   saveSettings(s: AppSettings): Promise<boolean>;
   resetSettings(): Promise<AppSettings>;
   onSettingsUpdate(cb: (s: AppSettings) => void): () => void;
-  sendMessage(text: string): Promise<boolean>;
+  sendMessage(text: string): Promise<SendResult>;
   setTyping(typing: boolean): Promise<boolean>;
   clearChatbox(): Promise<boolean>;
+  pillTest(): Promise<SendResult>;
   startLive(): Promise<boolean>;
   stopLive(): Promise<boolean>;
-  testConnection(): Promise<boolean>;
+  /** Is the chatbox being updated? It also starts and stops by itself. */
+  isLive(): Promise<boolean>;
+  onLiveState(cb: (on: boolean) => void): () => void;
+  testConnection(): Promise<SendResult>;
   getBattery(): Promise<BatteryStatus & { diag?: string; adb?: QuestAdbState }>;
   questBatteryRescan(): Promise<BatteryStatus & { diag?: string; adb?: QuestAdbState }>;
   runAction(a: Action): Promise<ActionResult>;
@@ -80,6 +85,7 @@ export interface ChatboxApi {
     ip: string,
   ): Promise<{ ok: boolean; reachable: boolean; ms: number | null; error?: string }>;
   vrNotifyTest(): Promise<{ ok: boolean; error?: string; debug?: string }>;
+  vrOverlayStatus(): Promise<{ ready: boolean; starting: boolean; problem: string }>;
   getLyricsStatus(): Promise<{ available: boolean; error: string; retryInSec: number }>;
   systemCheck(): Promise<import('../shared/types').HealthCheck[]>;
   discordPreview(): Promise<{ details: string; state: string }>;

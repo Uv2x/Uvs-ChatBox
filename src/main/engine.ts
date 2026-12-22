@@ -21,6 +21,9 @@ import type { PinnedItem } from '../shared/core';
  *   'state'   (AppState)        when persistent state changes
  *   'history' (HistoryEntry)    when an action is logged
  *   'profile' (profileId)       when a switchProfile action runs
+ *   'pinned'  (key)             when something was sent into the pin rotation
+ *   'request-tick'              the pins changed: update the chatbox now
+ *   'cleared'                   when the chatbox was emptied
  */
 export class ActionEngine extends EventEmitter {
   private osc: OscManager;
@@ -54,28 +57,48 @@ export class ActionEngine extends EventEmitter {
   // at once. Click to add; click again on the same key to remove.
 
   /** Replace-or-add a pin by key. Returns the new pinnedItems list. */
-  private upsertPin(key: string, text: string): PinnedItem[] {
+  private upsertPin(key: string, text: string, forMs?: number): PinnedItem[] {
     const cur = this.state.pinnedItems ?? [];
     const without = cur.filter((p) => p.key !== key);
-    return [...without, { key, text }];
+    return [...without, { key, text, ...(forMs ? { until: Date.now() + forMs } : {}) }];
+  }
+
+  /** Pin it, show it now, and tell the live loop someone just sent it. */
+  private pin(key: string, text: string, forMs?: number): void {
+    this.setState({
+      lastSentText: text,
+      lastSentAt: Date.now(),
+      pinnedItems: this.upsertPin(key, text, forMs),
+    });
+    this.emit('pinned', key);
+    this.emit('request-tick');
+  }
+
+  /** Unpin what's in `gone`. The keep-alive re-sends the last text, so it has
+   *  to forget a text that was unpinned, or it would bring it back. */
+  private unpin(gone: (p: PinnedItem) => boolean): void {
+    const cur = this.state.pinnedItems ?? [];
+    const next = cur.filter((p) => !gone(p));
+    if (next.length === cur.length) return;
+    const forget = cur.some((p) => gone(p) && p.text === this.state.lastSentText);
+    this.setState({ pinnedItems: next, ...(forget ? { lastSentText: '' } : {}) });
+    // Ask the live loop to push the updated cycle out now, so unpinning
+    // takes effect immediately instead of waiting up to updateIntervalSec.
+    this.emit('request-tick');
+  }
+
+  /** Unpin the ones whose time is up. */
+  dropExpiredPins(now = Date.now()): void {
+    this.unpin((p) => p.until !== undefined && p.until <= now);
   }
 
   /** Remove a pin by key (no-op if not present). */
   removePin(key: string): void {
-    const cur = this.state.pinnedItems ?? [];
-    const next = cur.filter((p) => p.key !== key);
-    if (next.length !== cur.length) {
-      this.setState({ pinnedItems: next });
-      // Ask the live loop to push the updated cycle out now, so unpinning
-      // takes effect immediately instead of waiting up to updateIntervalSec.
-      this.emit('request-tick');
-    }
+    this.unpin((p) => p.key === key);
   }
 
   clearAllPins(): void {
-    if ((this.state.pinnedItems?.length ?? 0) === 0) return;
-    this.setState({ pinnedItems: [] });
-    this.emit('request-tick');
+    this.unpin(() => true);
   }
 
   setState(patch: Partial<AppState>): void {
@@ -158,6 +181,7 @@ export class ActionEngine extends EventEmitter {
     switch (action.kind) {
       case 'sendText': {
         const text = this.substitute(action.text);
+        if (!text.trim()) return { ok: false, error: 'empty', describe: 'Nothing to send' };
         const pinning = settings.pinSentMessages !== false;
         const pinSlotKey = action.pinKey ?? 'manual';
         // PIN PATH: when pinning is enabled, adding text to the cycle is a
@@ -170,12 +194,7 @@ export class ActionEngine extends EventEmitter {
         // is already pinned under its real key; re-pinning here would
         // duplicate it into the default 'manual' slot.
         if (pinning && !action.noPin) {
-          this.setState({
-            lastSentText: text,
-            lastSentAt: Date.now(),
-            pinnedItems: this.upsertPin(pinSlotKey, text),
-          });
-          this.emit('request-tick');
+          this.pin(pinSlotKey, text, action.pinForMs);
           return { ok: true, describe: `Pinned + cycled: ${text}` };
         }
         // One-shot path (pinning disabled, or a keep-alive resend): this
@@ -184,9 +203,14 @@ export class ActionEngine extends EventEmitter {
         const gate = this.safety.check(key, text, undefined, action.bypassDedupe);
         if (!gate.allowed)
           return { ok: false, error: gate.reason, describe: `Blocked (${gate.reason}): ${text}` };
-        await this.osc.sendChatbox(text, settings.osc.sendImmediately, settings.osc.playSound);
+        // A keep-alive repeats what is already up: never a sound, and never
+        // the keyboard.
+        const again = action.bypassDedupe === true;
+        const now = again || settings.osc.sendImmediately;
+        await this.osc.sendChatbox(text, now, !again && settings.osc.playSound);
         this.safety.commit(key, text);
-        this.setState({ lastSentText: text, lastSentAt: Date.now() });
+        // In the keyboard it isn't up yet: nothing to keep alive.
+        this.setState({ lastSentText: now ? text : '', lastSentAt: Date.now() });
         return { ok: true, describe: `Sent: ${text}` };
       }
       case 'setStatus': {
@@ -212,18 +236,14 @@ export class ActionEngine extends EventEmitter {
             // emit request-tick; main auto-starts the cycle loop if needed,
             // and that loop owns the actual OSC send + dedupe.
             if (pinning) {
-              this.setState({
-                lastSentText: text,
-                lastSentAt: Date.now(),
-                pinnedItems: this.upsertPin(pinKey, text),
-              });
-              this.emit('request-tick');
+              this.pin(pinKey, text);
               return { ok: true, describe: `Pinned status: ${status.label}` };
             }
             // Fallback: pinning disabled — one-shot
             // send via dispatch(sendText), which passes through the safety
             // gate (correct, since here it really is a one-shot send).
-            await this.dispatch({ kind: 'sendText', text, pinKey });
+            const sent = await this.dispatch({ kind: 'sendText', text, pinKey });
+            if (!sent.ok) return sent;
           }
         }
         return { ok: true, describe: `Status → ${status ? status.label : action.statusId}` };
@@ -242,8 +262,10 @@ export class ActionEngine extends EventEmitter {
         return { ok: true, describe: `Param ${action.address} = ${action.value}` };
       }
       case 'clearChatbox': {
+        // The pins too, or the next update would put them straight back.
+        this.setState({ pinnedItems: [], lastSentText: '', lastSentAt: Date.now() });
         await this.osc.clear();
-        this.setState({ lastSentText: '', lastSentAt: Date.now() });
+        this.emit('cleared');
         return { ok: true, describe: 'Cleared chatbox' };
       }
       case 'setVariable': {

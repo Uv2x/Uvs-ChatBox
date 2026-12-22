@@ -103,6 +103,31 @@ export function parseLrc(lrc: string): LyricLine[] {
   return out.some((l) => l.text) ? out : [];
 }
 
+/** Uploads whose speed was changed. They run on the original song's lyrics. */
+const SPEED_EDIT = /\b(?:slowed|sped[\s-]?up|speed[\s-]?up|nightcore|daycore)\b/i;
+
+/** The synced lines, timed for the song that is playing. LRCLib's times
+ *  belong to a recording of `sourceSec`; null when they can't fit this one.
+ *   - A sped-up or slowed upload: stretched to its length.
+ *   - Much shorter than the recording: another version, so the lines would
+ *     drift. Null.
+ *   - Longer is normal (a video with an outro), up to a point. */
+export function fitLines(
+  lines: LyricLine[],
+  sourceSec: number | null | undefined,
+  playingSec: number | null | undefined,
+  title: string,
+): LyricLine[] | null {
+  if (!sourceSec || !playingSec || lines.length === 0) return lines;
+  const diff = playingSec - sourceSec;
+  if (SPEED_EDIT.test(title) && Math.abs(diff) > 2) {
+    const ratio = playingSec / sourceSec;
+    if (ratio < 0.5 || ratio > 2) return null;
+    return lines.map((l) => ({ ...l, atSec: l.atSec * ratio }));
+  }
+  return diff < -15 || diff > 45 ? null : lines;
+}
+
 /** YouTube video tags: "(Official Video)", "(Official Music Video)",
  *  "(Lyrics)", "(Lyric Video)", "[Official Audio]", "(Audio)",
  *  "(Visualizer)", "(MV)", "(Official HD Video)"… */
@@ -276,7 +301,11 @@ export class LyricsService {
       .trim();
   }
 
-  private async tryGet(artist: string, title: string): Promise<Lookup> {
+  private async tryGet(
+    artist: string,
+    title: string,
+    playing: { title: string; durationSec: number | null },
+  ): Promise<Lookup> {
     const url = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`;
     try {
       const res = await fetch(url, {
@@ -288,8 +317,14 @@ export class LyricsService {
       const data = (await res.json()) as {
         syncedLyrics?: string | null;
         plainLyrics?: string | null;
+        duration?: number | null;
       };
-      const synced = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
+      const lines = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
+      const synced = fitLines(lines, data.duration, playing.durationSec, playing.title);
+      if (!synced) {
+        log.info(`[lyrics] "${title}" is timed for another version (${data.duration}s)`);
+        return MISS;
+      }
       const plain = (data.plainLyrics ?? null) || null;
       if (synced.length === 0 && !plain) return MISS;
       return { track: { artist, title, synced, plain }, unavailable: false };
@@ -316,8 +351,9 @@ export class LyricsService {
   private async trySearch(
     artist: string,
     title: string,
-    expectedDurationSec: number | null,
+    playing: { title: string; durationSec: number | null },
   ): Promise<Lookup> {
+    const expectedDurationSec = playing.durationSec;
     const url = `https://lrclib.net/api/search?artist_name=${encodeURIComponent(artist)}&track_name=${encodeURIComponent(title)}`;
     try {
       const res = await fetch(url, {
@@ -367,8 +403,10 @@ export class LyricsService {
       }
 
       // Filter 3 (when applicable): duration window.
+      // A sped-up or slowed upload never has the original's length: its lines
+      // are stretched instead (fitLines).
       let pool = artistOk;
-      if (expectedDurationSec && expectedDurationSec > 0) {
+      if (expectedDurationSec && expectedDurationSec > 0 && !SPEED_EDIT.test(playing.title)) {
         const withDur = artistOk.filter((r) => typeof r.duration === 'number' && r.duration > 0);
         if (withDur.length > 0) {
           withDur.sort(
@@ -382,14 +420,24 @@ export class LyricsService {
             log.info(`[lyrics] search: closest duration off by ${diff.toFixed(1)}s — refusing`);
             return MISS;
           }
-          pool = [best];
+          // Closest first, but the closest may have no synced lines.
+          pool = withDur.filter((r) => Math.abs((r.duration ?? 0) - expectedDurationSec) <= 15);
         }
       }
 
-      // Among survivors prefer more synced lines.
+      // The first with synced lines (they are the ones shown), else any.
       const ranked = pool
-        .map((r) => ({ r, synced: r.syncedLyrics ? parseLrc(r.syncedLyrics) : [] }))
-        .sort((a, b) => b.synced.length - a.synced.length);
+        .map((r) => ({
+          r,
+          synced:
+            fitLines(
+              r.syncedLyrics ? parseLrc(r.syncedLyrics) : [],
+              r.duration,
+              expectedDurationSec,
+              playing.title,
+            ) ?? [],
+        }))
+        .sort((a, b) => Number(b.synced.length > 0) - Number(a.synced.length > 0));
       const best = ranked[0];
       if (!best) return MISS;
       if (best.synced.length === 0 && !best.r.plainLyrics) return MISS;
@@ -421,7 +469,9 @@ export class LyricsService {
     title: string,
     durationSec?: number | null,
   ): Promise<LyricsTrack | null> {
-    const k = this.key(artist, title);
+    // The length is part of it: another version of the song has other times.
+    const k = `${this.key(artist, title)}::${Math.round(durationSec ?? 0)}`;
+    const playing = { title, durationSec: durationSec ?? null };
     const now = Date.now();
 
     // Cache hit (positive or negative)?
@@ -443,23 +493,31 @@ export class LyricsService {
         const { artist: artistClean, title: titleClean } = cleanTrack(artist, title);
 
         // 1) Exact get with raw values.
-        let r = await this.tryGet(artist, title);
+        let r = await this.tryGet(artist, title, playing);
         if (r.unavailable) return null; // outage: don't cache, don't keep hammering
         let track = r.track;
+        // Only synced lines can be shown: words without times don't end the
+        // search, they are what's left if nothing better turns up.
+        let plain = track && track.synced.length === 0 ? track : null;
+        if (plain) track = null;
         // 2) Exact get with cleaned values.
         if (!track && (artistClean !== artist || titleClean !== title)) {
           log.info(`[lyrics] retry get with cleaned: "${artistClean} — ${titleClean}"`);
-          r = await this.tryGet(artistClean, titleClean);
+          r = await this.tryGet(artistClean, titleClean, playing);
           if (r.unavailable) return null;
           track = r.track;
+          if (track && track.synced.length === 0) {
+            plain ??= track;
+            track = null;
+          }
         }
         // 3) Fuzzy search by artist+title (strictly filtered: exact title,
         //    artist substring, duration window — see trySearch).
         if (!track) {
           log.info(`[lyrics] /api/get miss for "${artist} — ${title}", trying search…`);
-          r = await this.trySearch(artistClean || artist, titleClean || title, durationSec ?? null);
+          r = await this.trySearch(artistClean || artist, titleClean || title, playing);
           if (r.unavailable) return null;
-          track = r.track;
+          track = r.track?.synced.length ? r.track : (plain ?? r.track);
         }
         // Title-only fallback INTENTIONALLY REMOVED. Previously a step 4
         // searched LRCLib by title alone (with duration window) — but that

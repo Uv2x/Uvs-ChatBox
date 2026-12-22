@@ -8,8 +8,11 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
+import { themeById } from './themes';
 import type { AppSettings, UiModes, UpdateStatus } from '../shared/types';
+import type { PillWay } from '../shared/chatboxText';
 import { NumberField } from './fields';
+import { sendProblem } from './sendResult';
 import { orderedFeatures } from './featureList';
 import { FeatureIcon } from './icons';
 
@@ -145,6 +148,7 @@ export function SettingsPanel(props: {
   const { settings, onPersist, flash, onShowTour, onShowWhatsNew } = props;
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [group, setGroup] = useState<SettingsGroup>('general');
+  const pill = settings.pill ?? { enabled: false, way: 'a' as const };
   // Whether app.setLoginItemSettings says the app is registered to launch
   // at Windows login. We read this once on mount so the toggle reflects
   // reality (the setting isn't stored in settings.json — it's a system
@@ -233,7 +237,11 @@ export function SettingsPanel(props: {
     <>
       <Toggle
         label="OLED"
-        hint="Pure black, no glow"
+        hint={
+          themeById(settings.appearance.theme).dark
+            ? 'Pure black, no glow'
+            : 'Pure black, no glow. Only for dark themes.'
+        }
         checked={settings.ui.oled}
         onChange={(v) => setUi({ oled: v })}
       />
@@ -599,6 +607,47 @@ export function SettingsPanel(props: {
             onChange={(v) => onPersist({ ...settings, chatboxMarkdown: v })}
           />
 
+          <h3 className="ctl-h">Pill chatbox</h3>
+          <p className="set-hint">
+            A slimmer bubble in VRChat. With one line of text it's almost half as tall; with more
+            lines it only gets about one line shorter. It's a trick, so a VRChat update could stop
+            it. If you see the normal bubble, try another way.
+          </p>
+          <Toggle
+            label="Pill chatbox"
+            hint="Uses 3 characters and 1 line of VRChat's limit"
+            checked={pill.enabled}
+            onChange={(enabled) => onPersist({ ...settings, pill: { ...pill, enabled } })}
+          />
+          {pill.enabled && (
+            <div className="row mt">
+              <label className="interval">
+                Way
+                <select
+                  className="mini-input"
+                  value={pill.way}
+                  onChange={(e) =>
+                    onPersist({ ...settings, pill: { ...pill, way: e.target.value as PillWay } })
+                  }
+                >
+                  <option value="a">1</option>
+                  <option value="b">2</option>
+                  <option value="c">3</option>
+                </select>
+              </label>
+              <button
+                className="btn ghost"
+                onClick={async () =>
+                  flash(
+                    sendProblem(await window.chatbox.pillTest()) || 'Test sent. Look in VRChat.',
+                  )
+                }
+              >
+                Send a test to VRChat
+              </button>
+            </div>
+          )}
+
           {/* Auto-translate outgoing chatbox text. */}
           <h3 className="ctl-h">Auto-translate</h3>
           <p className="set-hint">
@@ -704,6 +753,7 @@ export function SettingsPanel(props: {
           <h3 className="ctl-h">Safety &amp; Anti-Spam</h3>
           <Toggle
             label="Spam prevention"
+            hint="For avatar parameters and messages you don't pin. Everything in the chatbox is always kept to VRChat's limit of 5 messages per 5 seconds."
             checked={settings.safety.enabled}
             onChange={(v) => setSafety({ enabled: v })}
           />
@@ -801,10 +851,10 @@ export function SettingsPanel(props: {
           ============================================================ */}
           <h3 className="ctl-h">AI Assistant (Anthropic / Claude)</h3>
           <p className="set-hint">
-            Powered by the Anthropic API. You pay per call — Haiku 4.5 is the cheap option (~$0.001
-            per chatbox-line generation); Opus 4.7 is the smartest (~$0.005 per call). Get an API
-            key from <code>console.anthropic.com</code>. Your key is stored locally in settings.json
-            and never sent anywhere except Anthropic.
+            Powered by the Anthropic API. You pay Anthropic for each line it writes: Haiku is the
+            cheapest, Opus the smartest and most expensive. Get an API key from{' '}
+            <code>console.anthropic.com</code>. Your key is stored encrypted on this PC and never
+            sent anywhere except Anthropic.
           </p>
           <Toggle
             label="Enable AI integration"
@@ -988,6 +1038,8 @@ function BackupsList(props: { settings: AppSettings; flash: (m: string) => void 
     try {
       const ok = await window.chatbox.restoreBackup(name);
       flash(ok ? '✓ Settings restored' : 'Restore failed');
+    } catch {
+      flash('Restore failed');
     } finally {
       setBusy(false);
       refresh();
@@ -1010,7 +1062,7 @@ function BackupsList(props: { settings: AppSettings; flash: (m: string) => void 
         </p>
       )}
       <ul className="bk-rows">
-        {items.slice(0, 12).map((it) => (
+        {items.map((it) => (
           <li key={it.name} className="bk-row">
             <span className="bk-when">{new Date(it.mtime).toLocaleString()}</span>
             <span className="bk-size small muted">{(it.size / 1024).toFixed(1)} KB</span>

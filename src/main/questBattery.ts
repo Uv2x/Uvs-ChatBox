@@ -176,11 +176,10 @@ export class AdbBatteryProbe {
 
   /** The adb serial to read: the only device adb sees, or with several the
    *  ready one made by Oculus/Meta (plain `adb shell` fails with "more than
-   *  one device" then). Null when none of several is a ready Quest; a lone
-   *  ready phone next to an unauthorized Quest is not read by mistake. */
+   *  one device" then). Null when it isn't a Quest: a phone with USB
+   *  debugging on is not read by mistake, also when it's the only one. */
   private async pickSerial(adb: string, ready: string[], seen: number): Promise<string | null> {
     if (ready.length === 0) return null;
-    if (seen === 1) return ready[0] ?? null;
     for (const serial of ready) {
       let maker = this.makers.get(serial);
       if (maker === undefined) {
@@ -197,6 +196,8 @@ export class AdbBatteryProbe {
         if (r.code === 0 && maker) this.makers.set(serial, maker);
       }
       if (isQuestManufacturer(maker)) return serial;
+      // The only device, and it won't say what it is: probably waking up.
+      if (seen === 1 && !maker) return serial;
     }
     return null;
   }

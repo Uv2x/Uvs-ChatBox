@@ -85,7 +85,9 @@ public static class UvVrNotify {
   // exited) ends the loop.
   public static void Run() {
     string line;
-    while ((line = Console.In.ReadLine()) != null) {
+    // Read as UTF-8: Console.In would garble a non-English folder name.
+    var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+    while ((line = input.ReadLine()) != null) {
       if (line == "QUIT") break;
       string json;
       try { json = Handle(line.Trim()); } catch (Exception ex) { json = Fail("notify: " + ex.Message); }

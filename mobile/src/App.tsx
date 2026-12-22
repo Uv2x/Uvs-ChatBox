@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { STATUSES } from './statuses';
 import { sendChatbox } from './osc';
+import { compose } from './compose';
 import * as spotify from './spotify';
 
 const LS = {
@@ -36,9 +37,12 @@ export function App() {
 
   // Spotify now-playing
   const [spClientId, setSpClientId] = useState(() => spotify.getClientId());
-  const [spConnected, setSpConnected] = useState(() => spotify.isConnected());
+  const [spConnected, setSpConnected] = useState(false);
   const [spSend, setSpSend] = useState(false);
   const [spTrack, setSpTrack] = useState<string>('');
+  const [spLine, setSpLine] = useState('');
+  /** A message sent by hand stays up this long before the pinned text returns. */
+  const holdUntil = useRef(0);
   const [spTemplate, setSpTemplate] = useState(() => load('uvs.spTemplate', '🎵 {title} — {artist}'));
 
   useEffect(() => {
@@ -81,6 +85,7 @@ export function App() {
       setBusy(true);
       try {
         await sendChatbox(h, portNum, text);
+        holdUntil.current = Date.now() + 10_000;
         say(text ? `Sent: ${label ?? text}` : 'Chatbox cleared');
         return true;
       } catch (e) {
@@ -93,16 +98,20 @@ export function App() {
     [host, portNum, say],
   );
 
-  // Keep-alive: VRChat fades the chatbox after a bit, so while a message is
-  // "pinned" we resend it every 8s (works while the app is foregrounded).
+  // Keep-alive: VRChat fades the chatbox after a bit, so the pinned message
+  // and the song are resent every 8s (while the app is in the foreground).
+  const keepText = compose(pinned, spSend && spConnected ? spLine : '');
   useEffect(() => {
-    if (!pinned) return;
-    const id = setInterval(() => {
+    if (!keepText) return;
+    const tick = () => {
       const h = host.trim();
-      if (h && !h.endsWith('.')) void sendChatbox(h, portNum, pinned).catch(() => {});
-    }, 8000);
+      if (Date.now() < holdUntil.current || !h || h.endsWith('.')) return;
+      void sendChatbox(h, portNum, keepText).catch(() => {});
+    };
+    tick();
+    const id = setInterval(tick, 8000);
     return () => clearInterval(id);
-  }, [pinned, host, portNum]);
+  }, [keepText, host, portNum]);
 
   useEffect(() => {
     try {
@@ -112,20 +121,27 @@ export function App() {
     }
   }, [spTemplate]);
 
+  useEffect(() => {
+    void spotify.init().then(setSpConnected);
+  }, []);
+
   // Spotify OAuth deep-link (uvschatbox://spotify-callback?code=…) comes back
   // into the app here.
   useEffect(() => {
     const handle = CapApp.addListener('appUrlOpen', ({ url }) => {
       if (!url.includes('spotify-callback')) return;
-      void spotify.handleRedirect(url).then((ok) => {
-        setSpConnected(ok);
-        say(ok ? '✅ Spotify connected' : '⚠ Spotify sign-in failed');
-      });
+      void spotify
+        .handleRedirect(url)
+        .catch(() => false)
+        .then((ok) => {
+          setSpConnected(ok);
+          say(ok ? '✅ Spotify connected' : '⚠ Spotify sign-in failed');
+        });
     });
     return () => void handle.then((sub) => sub.remove());
   }, [say]);
 
-  // While enabled, poll Spotify and push the current track to the chatbox.
+  // While enabled, ask Spotify for the current track (sent by the effect above).
   useEffect(() => {
     if (!spSend || !spConnected) return;
     let cancelled = false;
@@ -135,9 +151,9 @@ export function App() {
       if (np && np.playing && np.title) {
         setSpTrack(`${np.title} — ${np.artist}`);
         const line = spTemplate.replace(/\{title\}/g, np.title).replace(/\{artist\}/g, np.artist).trim();
-        const h = host.trim();
-        if (line && h && !h.endsWith('.')) void sendChatbox(h, portNum, line).catch(() => {});
+        setSpLine(line);
       } else {
+        setSpLine('');
         setSpTrack(np ? '(paused)' : '(nothing playing)');
       }
     };
@@ -147,7 +163,7 @@ export function App() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [spSend, spConnected, spTemplate, host, portNum]);
+  }, [spSend, spConnected, spTemplate]);
 
   const sendMessage = async () => {
     const t = message.trim();
@@ -200,7 +216,7 @@ export function App() {
           />
         </div>
         <p className="hint">
-          In VRChat on the headset: <b>Settings → OSC → Enabled</b>. The IP is the
+          In VRChat on the headset: <b>Action Menu → Options → OSC → Enabled</b>. The IP is the
           headset&apos;s WiFi address (VRChat OSC menu shows it, or your router).
           This phone must be on the <b>same WiFi</b>.
         </p>
@@ -289,8 +305,9 @@ export function App() {
               <button
                 className="x"
                 onClick={() => {
-                  spotify.disconnect();
+                  void spotify.disconnect().catch(() => say('⚠ Sign-in could not be removed'));
                   setSpConnected(false);
+                  setSpLine('');
                   setSpSend(false);
                   setSpTrack('');
                 }}

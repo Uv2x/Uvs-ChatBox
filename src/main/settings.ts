@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import log from 'electron-log';
 import type { AppSettings } from '../shared/types';
+import { opened, sealText, sealed, windowsVault, type Vault } from './secretKey';
 
 const DEFAULTS: AppSettings = {
   osc: {
@@ -260,6 +261,7 @@ const DEFAULTS: AppSettings = {
   },
   // Markdown-ish Unicode text effects (*bold* _italic_ ~strike~). Off by default.
   chatboxMarkdown: false,
+  pill: { enabled: false, way: 'a' },
   // Now-Playing progress bar style/width for the {bar}/{time} media tokens.
   mediaProgress: { style: 'knob' as const, width: 8 },
   // Scheduled status-by-time entries — empty by default.
@@ -421,6 +423,9 @@ const BACKUP_DAYS_KEEP = 14;
 
 /** What happened when settings.json couldn't be read at startup. */
 export interface SettingsRecovery {
+  /** unreadable = another program has it open; it's probably fine. Nothing
+   *  was replaced, and saving now would overwrite it. */
+  reason: 'damaged' | 'missing' | 'unreadable';
   /** Backup used instead; null = none was usable, so defaults. */
   backup: string | null;
   /** Where the damaged file was kept (null when it couldn't be moved). */
@@ -480,7 +485,7 @@ export class SettingsStore {
   /** Set when load() had to repair something; shown to the user once. */
   recovery: SettingsRecovery | null = null;
 
-  constructor() {
+  constructor(private readonly vault: Vault = windowsVault) {
     this.file = path.join(app.getPath('userData'), 'settings.json');
   }
 
@@ -490,17 +495,23 @@ export class SettingsStore {
     try {
       raw = await this.readFile();
     } catch (e) {
+      this.cache = this.normalize({});
       if (errCode(e) === 'ENOENT') {
-        // First start.
-        this.cache = this.normalize({});
-        return this.cache;
+        // First start, unless there are backups: then the file got lost.
+        return (await this.listBackups()).length ? this.recover('missing', null) : this.cache;
       }
       log.error('[settings] settings.json could not be read:', e);
-      return this.recover(null, false);
+      this.recovery = { reason: 'unreadable', backup: null, damaged: null };
+      return this.cache;
     }
     try {
-      this.cache = this.normalize(parseSettings(raw));
+      this.cache = this.normalize(opened(parseSettings(raw), this.vault));
       this.onDisk = this.cache;
+      // From a version that stored the AI key as plain text.
+      if (sealText(raw, this.vault) !== raw) {
+        this.save(this.cache).catch((e) => log.error('[settings] save failed:', e));
+      }
+      await this.sealBackups();
       return this.cache;
     } catch (e) {
       log.error('[settings] settings.json is damaged:', e);
@@ -510,28 +521,30 @@ export class SettingsStore {
         () => true,
         () => false,
       );
-      return this.recover(moved ? kept : null, true);
+      return this.recover('damaged', moved ? kept : null);
     }
   }
 
-  /** Fall back to the newest usable backup, else to defaults. `write` puts
-   *  the result on disk now, so closing the app doesn't lose it again. A file
-   *  that is only locked may be fine, so that one is left alone. */
-  private async recover(damaged: string | null, write: boolean): Promise<AppSettings> {
-    this.recovery = { backup: null, damaged };
+  /** Fall back to the newest usable backup, else to defaults, and write that
+   *  down now, so closing the app doesn't lose it again. */
+  private async recover(
+    reason: SettingsRecovery['reason'],
+    damaged: string | null,
+  ): Promise<AppSettings> {
+    this.recovery = { reason, backup: null, damaged };
     this.cache = this.normalize({});
     const names = (await this.listBackups()).map((b) => b.name).sort();
     for (const name of names.reverse()) {
       const restored = await this.readBackup(name);
       if (!restored) continue;
-      this.cache = restored;
+      // Messages due by now were most likely sent already: don't repeat them.
+      const scheduled = (restored.scheduled ?? []).filter((m) => m.fireAt > Date.now());
+      this.cache = { ...restored, scheduled };
       this.recovery.backup = name;
       break;
     }
-    log.warn(`[settings] recovered from ${this.recovery.backup ?? 'defaults'}`);
-    if (write) {
-      await this.save(this.cache).catch((e) => log.error('[settings] save failed:', e));
-    }
+    log.warn(`[settings] ${reason}: using ${this.recovery.backup ?? 'defaults'}`);
+    await this.save(this.cache).catch((e) => log.error('[settings] save failed:', e));
     return this.cache;
   }
 
@@ -540,8 +553,8 @@ export class SettingsStore {
       try {
         return await fs.readFile(this.file, 'utf-8');
       } catch (e) {
-        if (!isBusy(e) || attempt >= 5) throw e;
-        await wait(100);
+        if (!isBusy(e) || attempt >= 20) throw e;
+        await wait(250);
       }
     }
   }
@@ -561,9 +574,11 @@ export class SettingsStore {
     return this.writing;
   }
 
-  /** Resolves when nothing is left to write (used when quitting). */
+  /** Resolves when nothing is left to write (used when quitting). A save that
+   *  failed gets one more try. */
   async flushed(): Promise<void> {
     while (this.writing) await this.writing.catch(() => {});
+    if (this.dirty) await this.save(this.cache).catch(() => {});
   }
 
   private async writeAll(): Promise<void> {
@@ -572,9 +587,14 @@ export class SettingsStore {
       while (this.dirty) {
         this.dirty = false;
         const settings = this.cache;
-        await this.autoBackup(settings);
-        await this.replaceFile(JSON.stringify(settings, null, 2));
-        this.onDisk = settings;
+        try {
+          await this.autoBackup(settings);
+          await this.replaceFile(JSON.stringify(sealed(settings, this.vault), null, 2));
+          this.onDisk = settings;
+        } catch (e) {
+          this.dirty = true; // still unsaved: the next save or quitting retries
+          if (this.cache === settings) throw e;
+        }
       }
     } finally {
       this.writing = null;
@@ -601,6 +621,19 @@ export class SettingsStore {
         await wait(50);
       }
     }
+  }
+
+  /** Is this name mentioned in any backup or damaged file kept here? Going
+   *  back to one of those must find its sound files still there. */
+  async keptFilesMention(name: string): Promise<boolean> {
+    const dir = path.dirname(this.file);
+    const damaged = (await fs.readdir(dir)).filter((n) => n.startsWith('settings.damaged-'));
+    const files = [
+      ...damaged.map((n) => path.join(dir, n)),
+      ...(await this.listBackups()).map((b) => path.join(this.backupsDir(), b.name)),
+    ];
+    for (const f of files) if ((await fs.readFile(f, 'utf-8')).includes(name)) return true;
+    return false;
   }
 
   /** Backup directory path. */
@@ -631,13 +664,35 @@ export class SettingsStore {
       const raw = await fs.readFile(this.file, 'utf-8');
       const dir = this.backupsDir();
       await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(path.join(dir, `settings-${timeStamp()}.json`), raw, 'utf-8');
+      await fs.writeFile(
+        path.join(dir, `settings-${timeStamp()}.json`),
+        sealText(raw, this.vault),
+        'utf-8',
+      );
       this.lastBackupAt = Date.now();
       for (const stale of staleBackups(await fs.readdir(dir))) {
         await fs.unlink(path.join(dir, stale)).catch(() => {});
       }
     } catch (e) {
       if (errCode(e) !== 'ENOENT') log.warn('[settings] backup failed:', e);
+    }
+  }
+
+  /** Encrypt the AI key in backups made before it was stored encrypted. */
+  private async sealBackups(): Promise<void> {
+    for (const b of await this.listBackups()) {
+      const file = path.join(this.backupsDir(), b.name);
+      try {
+        const raw = await fs.readFile(file, 'utf-8');
+        const safe = sealText(raw, this.vault);
+        if (safe === raw) continue;
+        await fs.writeFile(`${file}.tmp`, safe, 'utf-8');
+        const when = new Date(b.mtime); // the list is sorted by it
+        await fs.utimes(`${file}.tmp`, when, when);
+        await fs.rename(`${file}.tmp`, file);
+      } catch (e) {
+        log.warn(`[settings] ${b.name} could not be updated:`, e);
+      }
     }
   }
 
@@ -670,7 +725,7 @@ export class SettingsStore {
     if (!/^settings-[\w-]+\.json$/.test(name)) return null;
     try {
       const raw = await fs.readFile(path.join(this.backupsDir(), name), 'utf-8');
-      return this.normalize(parseSettings(raw));
+      return this.normalize(opened(parseSettings(raw), this.vault));
     } catch {
       return null;
     }

@@ -93,6 +93,76 @@ test('settings: damaged with no backup starts with defaults and says so', async 
   assert.ok(store.get().modules.length > 0);
 });
 
+test('settings: a lost file brings the backup back, not the defaults', async () => {
+  const store = await freshStore();
+  await store.save({ ...store.get(), customText: 'mine' });
+  await store.backupNow();
+  fs.unlinkSync(file());
+  const again = await reopen();
+  assert.equal(again.get().customText, 'mine');
+  assert.equal(again.recovery.reason, 'missing');
+});
+
+test('settings: recovery does not repeat scheduled messages already due', async () => {
+  const store = await freshStore();
+  const due = { id: 'a', text: 'sent', fireAt: Date.now() - 1000 };
+  const later = { id: 'b', text: 'later', fireAt: Date.now() + 3_600_000 };
+  await store.save({ ...store.get(), scheduled: [due, later] });
+  await store.backupNow();
+  fs.writeFileSync(file(), '{');
+  assert.deepEqual((await reopen()).get().scheduled, [later]);
+});
+
+test('settings: a file another program has open is left alone', async () => {
+  const store = await freshStore();
+  await store.save({ ...store.get(), customText: 'fine' });
+  const before = fs.readFileSync(file(), 'utf8');
+  const real = fs.promises.readFile;
+  let calls = 0;
+  let locked = true;
+  fs.promises.readFile = (f, ...rest) => {
+    if (f !== file() || !locked) return real(f, ...rest);
+    calls++;
+    return Promise.reject(Object.assign(new Error('busy'), { code: calls > 2 ? 'EIO' : 'EBUSY' }));
+  };
+  try {
+    const again = await reopen();
+    assert.equal(again.recovery.reason, 'unreadable');
+    assert.equal(calls, 3); // kept trying while it was busy
+    locked = false;
+    assert.equal(fs.readFileSync(file(), 'utf8'), before);
+    assert.equal((await again.load()).customText, 'fine');
+    assert.equal(again.recovery, null);
+  } finally {
+    fs.promises.readFile = real;
+  }
+});
+
+test('settings: a save that failed is written when quitting', async () => {
+  const store = await freshStore();
+  await store.save(store.get());
+  const real = fs.promises.rename;
+  fs.promises.rename = () => Promise.reject(Object.assign(new Error('full'), { code: 'ENOSPC' }));
+  try {
+    await assert.rejects(store.save({ ...store.get(), customText: 'precious' }));
+  } finally {
+    fs.promises.rename = real;
+  }
+  assert.notEqual(onDisk().customText, 'precious');
+  await store.flushed();
+  assert.equal(onDisk().customText, 'precious');
+});
+
+test('settings: files named in a backup or damaged file are kept', async () => {
+  const store = await freshStore();
+  await store.save({ ...store.get(), customText: 'step-1.mp3' });
+  await store.backupNow();
+  fs.writeFileSync(path.join(userData, 'settings.damaged-1.json'), '{"file":"step-2.mp3",');
+  assert.equal(await store.keptFilesMention('step-1.mp3'), true);
+  assert.equal(await store.keptFilesMention('step-2.mp3'), true);
+  assert.equal(await store.keptFilesMention('step-3.mp3'), false);
+});
+
 test('settings: a first start is not a recovery', async () => {
   assert.equal((await freshStore()).recovery, null);
 });
@@ -148,12 +218,18 @@ const base = async () => (await freshStore()).get();
 test('window save: keeps scheduled messages, profile and pins from the app', async () => {
   const s = await base();
   const item = { id: 'x', text: 'later', fireAt: 1 };
-  const current = { ...s, scheduled: [item], activeProfileId: 'quest' };
+  const osc = { ...s.osc, ip: '192.168.1.50' };
+  const current = { ...s, scheduled: [item], activeProfileId: 'quest', osc };
   const state = { ...s.state, lastSentText: 'now' };
   const out = rules.fromWindow({ ...s, scheduled: [], customText: 'new' }, current, state);
   assert.deepEqual(out.scheduled, [item]);
   assert.equal(out.activeProfileId, 'quest');
+  assert.equal(out.osc.ip, '192.168.1.50'); // not the other profile's address
+  assert.equal(out.profiles, current.profiles);
   assert.equal(out.state, state);
+  // Same profile: the address in the window is the one just typed.
+  const typed = { ...current, osc: { ...osc, ip: '192.168.1.51' } };
+  assert.equal(rules.fromWindow(typed, current, state).osc.ip, '192.168.1.51');
   assert.equal(out.customText, 'new');
 });
 
@@ -245,4 +321,58 @@ test('number boxes: brought into range only when finished', () => {
   assert.equal(parseNumber('99', rule), 60);
   assert.equal(parseNumber('9.6', rule), 10);
   assert.equal(parseNumber('3.5', { decimals: true }), 3.5);
+});
+
+// ---------------------------------------------------------------- the AI key
+const { opened, sealed, sealText } = require(path.join(dist, 'main', 'secretKey.js'));
+const vault = {
+  seal: (p) => Buffer.from(`locked:${p}`).toString('base64'),
+  open: (b) => {
+    const t = Buffer.from(b, 'base64').toString();
+    return t.startsWith('locked:') ? t.slice(7) : null;
+  },
+};
+const KEY = 'test-key-123';
+
+test('the AI key is never written as plain text, and reads back', async () => {
+  userData = fs.mkdtempSync(path.join(os.tmpdir(), 'uvs-settings-'));
+  const store = new SettingsStore(vault);
+  await store.load();
+  await store.save({ ...store.get(), ai: { ...store.get().ai, apiKey: KEY } });
+  assert.equal(store.get().ai.apiKey, KEY);
+  await store.backupNow();
+  const files = [file(), ...backups().map((b) => path.join(userData, 'backups', b))];
+  assert.ok(files.length >= 2);
+  for (const f of files) assert.ok(!fs.readFileSync(f, 'utf8').includes(KEY), f);
+  const again = new SettingsStore(vault);
+  await again.load();
+  assert.equal(again.get().ai.apiKey, KEY);
+  assert.equal('apiKeySealed' in again.get().ai, false);
+  assert.equal((await again.readBackup(backups()[0])).ai.apiKey, KEY);
+});
+
+test('a plain key from an older version is encrypted at the first start', async () => {
+  const store = await freshStore();
+  await store.save({ ...store.get(), ai: { ...store.get().ai, apiKey: KEY } });
+  await store.backupNow();
+  assert.ok(fs.readFileSync(file(), 'utf8').includes(KEY));
+  const backup = path.join(userData, 'backups', backups()[0]);
+  const before = fs.statSync(backup).mtimeMs;
+  const updated = new SettingsStore(vault);
+  await updated.load();
+  await updated.flushed();
+  assert.equal(updated.get().ai.apiKey, KEY);
+  for (const name of [file(), ...backups().map((b) => path.join(userData, 'backups', b))]) {
+    assert.ok(!fs.readFileSync(name, 'utf8').includes(KEY), name);
+  }
+  assert.ok(Math.abs(fs.statSync(backup).mtimeMs - before) < 1000, 'keeps its date');
+});
+
+test('no encryption available, another PC, damaged files', () => {
+  const none = { seal: () => null, open: () => null };
+  assert.equal(sealed({ ai: { apiKey: KEY } }, none).ai.apiKey, KEY, 'kept rather than lost');
+  assert.equal(opened({ ai: { apiKey: '', apiKeySealed: 'xx' } }, none).ai.apiKey, '');
+  assert.equal(sealText('{ broken', vault), '{ broken');
+  assert.equal(sealText('null', vault), 'null');
+  assert.equal(sealText('{"ai":{"apiKey":""}}', vault), '{"ai":{"apiKey":""}}');
 });

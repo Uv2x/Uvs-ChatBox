@@ -2,14 +2,14 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import type {
   AppSettings,
   ModuleId,
-  SendTarget,
   AudioStatus,
   AfkState,
   InstanceEvent,
   OscTelemetry,
 } from '../shared/types';
 import type { LiveUpdatePayload } from './global';
-import { OscManagerMax } from './constants';
+import { sendProblem } from './sendResult';
+import { chatboxRoom, countLines, pillWay, styleChatbox } from '../shared/chatboxText';
 import {
   LobbyHud,
   OrbCard,
@@ -65,6 +65,7 @@ import {
   ChevronDown,
   ChevronRight,
   Mic,
+  Pause,
   Play,
   Send as SendIcon,
   Square,
@@ -268,6 +269,7 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [manualText, setManualText] = useState('');
   const [live, setLive] = useState(false);
+  const msgRef = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState('');
   const [status, setStatus] = useState('Ready');
   const [audio, setAudio] = useState<AudioStatus | null>(null);
@@ -351,11 +353,15 @@ export function App() {
       if (p.instance) setInstance(p.instance);
       if (p.telemetry) setTelemetry(p.telemetry);
     });
+    // Live also starts and stops by itself (a pinned status, VRChat opening).
+    void window.chatbox.isLive().then((on) => !cancelled && setLive(on));
+    const offLive = window.chatbox.onLiveState(setLive);
     // Main changed settings itself (profile switch, import, restore).
     const offSettings = window.chatbox.onSettingsUpdate(setSettings);
     return () => {
       cancelled = true;
       off();
+      offLive();
       offSettings();
       if (typingTimer.current !== null) window.clearTimeout(typingTimer.current);
       if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
@@ -474,7 +480,19 @@ export function App() {
             if (settings?.featureToggles?.autoSendDictation) {
               // Same auto-translate as typed messages.
               void translateForSend(text, settingsRef.current).then(async (out) => {
-                await window.chatbox.sendMessage(out.text);
+                // Paused: sending would only pin it, and it would show up
+                // in VRChat on resume. Keep it here for the user to send.
+                if (await window.chatbox.getPaused()) {
+                  setManualText((prev) => (prev ? `${prev} ${text}` : text));
+                  flash(`⏸ Paused: "${text}" was added to your message, not sent`);
+                  return;
+                }
+                const problem = sendProblem(await window.chatbox.sendMessage(out.text));
+                if (problem) {
+                  setManualText((prev) => (prev ? `${prev} ${text}` : text));
+                  flash(problem);
+                  return;
+                }
                 flash(
                   out.failed
                     ? `🎙️ sent "${text}" (translation failed)`
@@ -617,8 +635,18 @@ export function App() {
     sendingRef.current = true;
     try {
       const out = await translateForSend(text, settings);
-      await window.chatbox.sendMessage(out.text);
-      flash(out.failed ? 'Translation failed — sent the original' : 'Message sent');
+      const problem = sendProblem(await window.chatbox.sendMessage(out.text));
+      if (problem) {
+        flash(problem); // the text stays in the box, to try again
+        return;
+      }
+      flash(
+        out.failed
+          ? 'Translation failed — sent the original'
+          : settings.osc.sendImmediately
+            ? 'Message sent'
+            : "Opened in VRChat's keyboard",
+      );
     } finally {
       sendingRef.current = false;
     }
@@ -675,18 +703,35 @@ export function App() {
   const toggleLive = async () => {
     if (live) {
       await window.chatbox.stopLive();
-      setLive(false);
       flash('Live updates stopped');
     } else {
       await window.chatbox.startLive();
-      setLive(true);
       flash('Live updates running');
     }
   };
 
-  // UTF-16 units — what VRChat's 144 limit and the textarea's maxLength count
-  // (an emoji uses 2).
-  const charCount = manualText.length;
+  /** Put an emoji where the cursor is, and leave the cursor after it. */
+  const insertAtCursor = (s: string) => {
+    const el = msgRef.current;
+    const from = el?.selectionStart ?? manualText.length;
+    const to = el?.selectionEnd ?? from;
+    onManualChange(manualText.slice(0, from) + s + manualText.slice(to));
+    requestAnimationFrame(() => el?.setSelectionRange(from + s.length, from + s.length));
+  };
+
+  // What VRChat counts: UTF-16 units (an emoji uses 2) of the text as it goes
+  // out. Bold letters are 2 each, so the limit comes sooner with effects on.
+  const charCount = styleChatbox(manualText, {
+    font: settings.chatboxFont,
+    markdown: settings.chatboxMarkdown,
+  }).length;
+  const room = chatboxRoom(pillWay(settings.pill));
+  const sendWarning =
+    charCount > room.units
+      ? `⚠ over ${room.units} — the end will be cut off`
+      : countLines(manualText) > room.lines
+        ? `⚠ only the first ${room.lines} lines will show`
+        : '';
 
   // Maison has its own Control layout (watch-dial hero, cards, right column).
   const maison = settings.appearance.theme === 'maison';
@@ -756,6 +801,7 @@ export function App() {
         <nav className="sb-nav">
           <button
             className={`sb-item ${tab === 'control' ? 'on' : ''}`}
+            title="Control"
             onClick={() => setTab('control')}
           >
             <span className="sb-icon">
@@ -765,6 +811,7 @@ export function App() {
           </button>
           <button
             className={`sb-item ${tab === 'status' ? 'on' : ''}`}
+            title="Status"
             onClick={() => setTab('status')}
           >
             <span className="sb-icon">
@@ -778,7 +825,7 @@ export function App() {
                 className={`sb-item sb-feat-toggle ${tab === 'features' ? 'on' : ''}`}
                 onClick={() => setFeaturesOpen((o) => !o)}
                 aria-expanded={featuresOpen}
-                title="Show / hide the feature list"
+                title="Features: show or hide the list"
               >
                 <span className="sb-icon">
                   <NavIcon id="features" />
@@ -797,6 +844,7 @@ export function App() {
                     <button
                       key={m.id}
                       className={`sb-sub-item ${tab === 'features' && featureModule === m.id ? 'on' : ''}`}
+                      title={m.label}
                       onClick={() => {
                         setFeatureModule(m.id);
                         setTab('features');
@@ -815,6 +863,7 @@ export function App() {
           )}
           <button
             className={`sb-item ${tab === 'connection' ? 'on' : ''}`}
+            title="Connection"
             onClick={() => setTab('connection')}
           >
             <span className="sb-icon">
@@ -824,6 +873,7 @@ export function App() {
           </button>
           <button
             className={`sb-item ${tab === 'health' ? 'on' : ''}`}
+            title="System Check"
             onClick={() => setTab('health')}
           >
             <span className="sb-icon">
@@ -834,6 +884,7 @@ export function App() {
           {!settings.simpleMode && (
             <button
               className={`sb-item ${tab === 'theme' ? 'on' : ''}`}
+              title="Theme"
               onClick={() => setTab('theme')}
             >
               <span className="sb-icon">
@@ -846,6 +897,7 @@ export function App() {
         <div className="sb-bottom">
           <button
             className={`sb-item ${tab === 'settings' ? 'on' : ''}`}
+            title="Settings"
             onClick={() => setTab('settings')}
           >
             <span className="sb-icon">
@@ -923,7 +975,6 @@ export function App() {
               live={live}
               ip={settings.osc.ip}
               port={settings.osc.port}
-              target={settings.osc.target}
               lux={
                 maison
                   ? {
@@ -951,14 +1002,15 @@ export function App() {
                 <div className="ctl-card">
                   <div className="ctl-card-head">
                     <h2 className="panel-title">Manual message</h2>
-                    <span className={`counter ${charCount > 144 ? 'over' : ''}`}>
-                      {charCount} / {OscManagerMax}
+                    <span className={`counter ${sendWarning ? 'over' : ''}`}>
+                      {charCount} / {room.units}
                     </span>
                   </div>
                   <textarea
+                    ref={msgRef}
                     className="msg-input"
                     value={manualText}
-                    maxLength={OscManagerMax}
+                    maxLength={room.units}
                     placeholder="Type a message to send to your VRChat chatbox…"
                     onChange={(e) => onManualChange(e.target.value)}
                     onKeyDown={(e) => {
@@ -970,12 +1022,12 @@ export function App() {
                   />
                   <div className="row between">
                     {!maison && (
-                      <span className={`counter ${charCount > 144 ? 'over' : ''}`}>
-                        {charCount}/{OscManagerMax}
+                      <span className={`counter ${sendWarning ? 'over' : ''}`}>
+                        {charCount}/{room.units}
                       </span>
                     )}
                     <div className="btn-row">
-                      <EmojiPicker onPick={(s) => onManualChange(manualText + s)} />
+                      <EmojiPicker onPick={insertAtCursor} />
                       {micButton}
                       {maison && <span className="ctl-spacer" />}
                       <button
@@ -999,7 +1051,7 @@ export function App() {
                     <p
                       className="small"
                       style={{
-                        color: sttState === 'error' ? '#ff8b8b' : '#ffc266',
+                        color: sttState === 'error' ? 'var(--danger)' : 'var(--warn)',
                         marginTop: 4,
                       }}
                     >
@@ -1035,9 +1087,7 @@ export function App() {
                     <div className="send-preview">
                       <span className="sp-label">WILL SEND →</span>
                       <span className="sp-text">{manualText}</span>
-                      {charCount > 144 && (
-                        <span className="sp-warn">⚠ over 144 — will be truncated</span>
-                      )}
+                      {sendWarning && <span className="sp-warn">{sendWarning}</span>}
                     </div>
                   )}
                 </div>
@@ -1072,6 +1122,16 @@ export function App() {
                   <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
                     {live ? <Square size={14} aria-hidden /> : <Play size={14} aria-hidden />}
                     {live ? 'Stop Live Updates' : 'Start Live Updates'}
+                  </button>
+                )}
+                {minimal && (
+                  <button
+                    className={`btn wide ctl-pause ${paused ? 'on' : ''}`}
+                    onClick={() => void togglePaused()}
+                    aria-pressed={paused}
+                  >
+                    {paused ? <Play size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
+                    {paused ? 'Resume sending' : 'Pause all sending'}
                   </button>
                 )}
               </section>
@@ -1135,11 +1195,12 @@ export function App() {
                 </div>
                 <div className="pz-compose">
                   <textarea
+                    ref={msgRef}
                     className="pz-compose-input"
                     rows={1}
                     aria-label="Manual message"
                     value={manualText}
-                    maxLength={OscManagerMax}
+                    maxLength={room.units}
                     placeholder="Say something above your head…"
                     onChange={(e) => onManualChange(e.target.value)}
                     onKeyDown={(e) => {
@@ -1149,10 +1210,10 @@ export function App() {
                       }
                     }}
                   />
-                  <span className={`pz-count ${charCount > 144 ? 'over' : ''}`}>
-                    {charCount}/{OscManagerMax}
+                  <span className={`pz-count ${sendWarning ? 'over' : ''}`}>
+                    {charCount}/{room.units}
                   </span>
-                  <EmojiPicker onPick={(s) => onManualChange(manualText + s)} />
+                  <EmojiPicker onPick={insertAtCursor} />
                   {micButton}
                   <button
                     className="btn primary pz-send"
@@ -1194,9 +1255,10 @@ export function App() {
               <section className="panel">
                 <h2 className="panel-title">Manual Message</h2>
                 <textarea
+                  ref={msgRef}
                   className="msg-input"
                   value={manualText}
-                  maxLength={OscManagerMax}
+                  maxLength={room.units}
                   placeholder="Type a message to send to your VRChat chatbox…"
                   onChange={(e) => onManualChange(e.target.value)}
                   onKeyDown={(e) => {
@@ -1208,12 +1270,12 @@ export function App() {
                 />
                 <div className="row between">
                   {!maison && (
-                    <span className={`counter ${charCount > 144 ? 'over' : ''}`}>
-                      {charCount}/{OscManagerMax}
+                    <span className={`counter ${sendWarning ? 'over' : ''}`}>
+                      {charCount}/{room.units}
                     </span>
                   )}
                   <div className="btn-row">
-                    <EmojiPicker onPick={(s) => onManualChange(manualText + s)} />
+                    <EmojiPicker onPick={insertAtCursor} />
                     {micButton}
                     {maison && <span className="ctl-spacer" />}
                     <button
@@ -1237,7 +1299,7 @@ export function App() {
                   <p
                     className="small"
                     style={{
-                      color: sttState === 'error' ? '#ff8b8b' : '#ffc266',
+                      color: sttState === 'error' ? 'var(--danger)' : 'var(--warn)',
                       marginTop: 4,
                     }}
                   >
@@ -1273,9 +1335,7 @@ export function App() {
                   <div className="send-preview">
                     <span className="sp-label">WILL SEND →</span>
                     <span className="sp-text">{manualText}</span>
-                    {charCount > 144 && (
-                      <span className="sp-warn">⚠ over 144 — will be truncated</span>
-                    )}
+                    {sendWarning && <span className="sp-warn">{sendWarning}</span>}
                   </div>
                 )}
 
@@ -1324,7 +1384,6 @@ export function App() {
                 live={live}
                 ip={settings.osc.ip}
                 port={settings.osc.port}
-                target={settings.osc.target}
                 onToggle={toggleLive}
               />
             )}
@@ -1334,6 +1393,7 @@ export function App() {
                 settings={settings}
                 onPersist={persist}
                 flash={flash}
+                onUseText={onManualChange}
                 lux={
                   lux
                     ? { afk, instance, onOpenStatus: () => setTab('status'), pause: prism }
@@ -1903,19 +1963,6 @@ export function App() {
 
                 <ReachabilityTest ip={settings.osc.ip} />
 
-                <h3 className="mini-h">Send Target</h3>
-                <div className="seg">
-                  {(['desktop', 'vr', 'both'] as SendTarget[]).map((t) => (
-                    <button
-                      key={t}
-                      className={`seg-btn ${settings.osc.target === t ? 'on' : ''}`}
-                      onClick={() => updateOsc({ target: t })}
-                    >
-                      {t.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
-
                 <div className="opts">
                   <label className="chk">
                     <input
@@ -1923,7 +1970,7 @@ export function App() {
                       checked={settings.osc.sendImmediately}
                       onChange={(e) => updateOsc({ sendImmediately: e.target.checked })}
                     />
-                    Send immediately (skip keyboard)
+                    Send immediately (off: your message opens in VRChat&apos;s keyboard first)
                   </label>
                   <label className="chk">
                     <input
@@ -1931,15 +1978,16 @@ export function App() {
                       checked={settings.osc.playSound}
                       onChange={(e) => updateOsc({ playSound: e.target.checked })}
                     />
-                    Play notification sound
+                    Play VRChat&apos;s sound when I send something
                   </label>
                 </div>
                 <div className="row">
                   <button
                     className="btn ghost"
                     onClick={async () => {
-                      await window.chatbox.testConnection();
-                      flash('Test message sent');
+                      flash(
+                        sendProblem(await window.chatbox.testConnection()) || 'Test message sent',
+                      );
                     }}
                   >
                     Send test message
@@ -2035,10 +2083,11 @@ export function App() {
         </main>
 
         <footer className="statusbar">
-          <span className="status-text">{status}</span>
+          <span className="status-text" role="status">
+            {status}
+          </span>
           <span className="endpoint">
-            → {settings.osc.ip}:{settings.osc.port} · ⇐ :{settings.osc.listenPort} ·{' '}
-            {settings.osc.target}
+            → {settings.osc.ip}:{settings.osc.port} · ⇐ :{settings.osc.listenPort}
           </span>
         </footer>
       </div>

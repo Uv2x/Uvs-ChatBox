@@ -79,7 +79,9 @@ public static class UvVrBat {
   // "QUIT" or EOF (the app exited) ends the loop.
   public static void Run() {
     string line;
-    while ((line = Console.In.ReadLine()) != null) {
+    // Read as UTF-8: Console.In would garble a non-English folder name.
+    var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+    while ((line = input.ReadLine()) != null) {
       if (line == "QUIT") break;
       string json;
       try { json = Read(line.Trim()); } catch (Exception ex) { json = Fail("read: " + ex.Message); }
@@ -212,7 +214,9 @@ async function steamVrConfigDirs(runtimeDir: string): Promise<string[]> {
   const dirs: string[] = [];
   try {
     const vrpath = path.join(process.env.LOCALAPPDATA ?? '', 'openvr', 'openvrpaths.vrpath');
-    const cfg = JSON.parse(await fsp.readFile(vrpath, 'utf8')) as { config?: string[] };
+    const cfg = JSON.parse((await fsp.readFile(vrpath, 'utf8')).replace(/^\uFEFF/, '')) as {
+      config?: string[];
+    };
     dirs.push(...(cfg.config ?? []));
   } catch {
     /* fall through to the runtime-relative guess */

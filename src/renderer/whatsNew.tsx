@@ -1,5 +1,6 @@
-import { useEffect, useRef, type CSSProperties } from 'react';
+import type { CSSProperties, RefObject } from 'react';
 import { X } from 'lucide-react';
+import { useModal } from './modal';
 import type { ChangelogEntry } from '../shared/changelog';
 
 /** "2026-12-08" → "Dec 8, 2026" (or "December 8, 2026" with `long`) in the user's locale. */
@@ -70,12 +71,13 @@ function ChangeList(props: { changes: readonly string[] }) {
 
 /** Maison: "Version 1.1.7" in the display serif, a gold-numbered list, older
  *  versions smaller below. Only the list scrolls. */
-function WhatsNewLux(props: { entries: readonly ChangelogEntry[]; onClose: () => void }) {
-  const { entries, onClose } = props;
+function WhatsNewLux(props: {
+  entries: readonly ChangelogEntry[];
+  onClose: () => void;
+  card: RefObject<HTMLDivElement>;
+}) {
+  const { entries, onClose, card } = props;
   const [latest, ...older] = entries;
-  // Focus the window itself so keys land inside it, without a ring on "Got it".
-  const card = useRef<HTMLDivElement>(null);
-  useEffect(() => card.current?.focus(), []);
   return (
     <div className="onb-backdrop" onClick={onClose}>
       <div
@@ -134,20 +136,25 @@ export function WhatsNewModal(props: {
 }) {
   const { entries, onClose, lux } = props;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  // The window itself has the focus, not "Got it".
+  const card = useModal(onClose);
 
-  if (lux) return <WhatsNewLux entries={entries} onClose={onClose} />;
+  if (lux) return <WhatsNewLux entries={entries} onClose={onClose} card={card} />;
 
   return (
     <div className="onb-backdrop" onClick={onClose}>
-      <div className="onb-card" onClick={(e) => e.stopPropagation()}>
-        <h2 className="onb-title">What&apos;s new</h2>
+      <div
+        ref={card}
+        tabIndex={-1}
+        className="onb-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wn-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="wn-title" className="onb-title">
+          What&apos;s new
+        </h2>
         <div className="onb-body" style={{ maxHeight: '60vh', overflowY: 'auto' }}>
           {entries.map((e) => (
             <div key={e.version} style={{ marginBottom: 12 }}>

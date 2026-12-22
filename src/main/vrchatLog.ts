@@ -81,11 +81,36 @@ export function logLineTime(raw: string): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
+/** VRChat's own lines about you and the room. The tag has to come right after
+ *  the timestamp: scripts in a world write to this log too, and would
+ *  otherwise be read as people joining. */
+const GAME_LINE =
+  /^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}\s+\w+\s+-\s+(?:\[Behaviour\] (.*)|(User Authenticated: .*))$/;
+
+/** The log to read: the newest one, by the start time in its name. With two
+ *  VRChats open both files grow, and picking by last change flipped between
+ *  them. Only when the newest has gone quiet while another still grows (that
+ *  VRChat was closed) does the other one take over. */
+export function pickLog(files: readonly { name: string; mtimeMs: number }[]): string | null {
+  const byName = [...files].sort((a, b) => {
+    const [x, y] = [stamp(a.name), stamp(b.name)];
+    return x && y ? (x < y ? 1 : x > y ? -1 : 0) : b.mtimeMs - a.mtimeMs;
+  });
+  const newest = byName[0];
+  if (!newest) return null;
+  const active = byName.reduce((best, f) => (f.mtimeMs > best.mtimeMs ? f : best), newest);
+  return (active.mtimeMs - newest.mtimeMs > QUIET_MS ? active : newest).name;
+}
+const QUIET_MS = 5 * 60_000;
+/** "output_log_2026-12-13_21-04-55.txt" -> "2026-12-13_21-04-55" */
+const stamp = (name: string): string =>
+  /(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})/.exec(name)?.[1] ?? '';
+
 /** "Entering Room" and "Joining wrld_" of one instance are paired only when
  *  they're this close together. */
 const WORLD_PAIR_MS = 120_000;
 
-const EMPTY: VrchatLogSnapshot = {
+export const EMPTY_LOG: VrchatLogSnapshot = {
   inWorld: false,
   world: '',
   instanceType: '',
@@ -105,7 +130,7 @@ function defaultLogDir(): string {
 }
 
 export class VrchatLog extends EventEmitter {
-  private snap: VrchatLogSnapshot = { ...EMPTY };
+  private snap: VrchatLogSnapshot = { ...EMPTY_LOG };
   private timer: NodeJS.Timeout | null = null;
   private currentFile: string | null = null;
   private offset = 0;
@@ -141,7 +166,7 @@ export class VrchatLog extends EventEmitter {
     this.currentFile = null;
     this.offset = 0;
     this.tail = '';
-    this.snap = { ...EMPTY };
+    this.snap = { ...EMPTY_LOG };
     this.playersSeen.clear();
     this.pendingRoom = null;
     this.pendingJoin = null;
@@ -156,8 +181,9 @@ export class VrchatLog extends EventEmitter {
       const newest = await this.findNewestLog();
       if (!newest) return;
       if (newest !== this.currentFile) {
-        // New log file (VRChat just launched). Reset reader state but keep
-        // the existing snapshot so we don't briefly clear tokens.
+        // New log file: VRChat was just launched, so the world and people of
+        // the last session are gone.
+        this.snap = { ...EMPTY_LOG };
         log.info('[vrchatLog] switching to', newest);
         this.currentFile = newest;
         this.offset = 0;
@@ -194,7 +220,7 @@ export class VrchatLog extends EventEmitter {
     }
   }
 
-  /** Find the most-recently-modified output_log_*.txt in the log dir. */
+  /** The output_log_*.txt to read (see pickLog). */
   private async findNewestLog(): Promise<string | null> {
     let entries: string[];
     try {
@@ -202,35 +228,35 @@ export class VrchatLog extends EventEmitter {
     } catch {
       return null;
     }
-    let best: { file: string; mtime: number } | null = null;
+    const logs: { name: string; mtimeMs: number }[] = [];
     for (const name of entries) {
       if (!name.startsWith('output_log_') || !name.endsWith('.txt')) continue;
-      const full = path.join(this.dir, name);
       try {
-        const st = await fs.stat(full);
-        if (!best || st.mtimeMs > best.mtime) {
-          best = { file: full, mtime: st.mtimeMs };
-        }
+        logs.push({ name, mtimeMs: (await fs.stat(path.join(this.dir, name))).mtimeMs });
       } catch {
         /* skip */
       }
     }
-    return best?.file ?? null;
+    const pick = pickLog(logs);
+    return pick && path.join(this.dir, pick);
   }
 
   /** Parse a single log line for known events. Line shape (typical):
    *    2024.07.04 17:23:01 Log        -  [Behaviour] OnPlayerJoined Alice
-   *  We match on the message body after the dash, ignoring timestamps. */
+   *  We match on the message after the [Behaviour] tag (see GAME_LINE). */
   private processLine(raw: string): void {
     // Fast-skip empty lines.
     if (!raw || raw.length < 10) return;
+    const line = GAME_LINE.exec(raw);
+    if (!line) return;
+    const msg = line[1] ?? line[2] ?? '';
     const at = logLineTime(raw) ?? Date.now();
 
     // World entry — emitted as either "Joining wrld_xxx:1234~..." or
     // "Entering Room: <world name>". We pair them: the wrld_ line gives us
     // the instance tag (public/friends/etc.), the room line gives us the
     // human-readable world name.
-    const joining = raw.match(/Joining (wrld_[a-z0-9-]+):([0-9]+)~?(\S*)/i);
+    const joining = msg.match(/^Joining (wrld_[a-z0-9-]+):([0-9]+)~?(\S*)/i);
     if (joining) {
       const tag = joining[3] ?? '';
       this.snap.inWorld = true;
@@ -245,7 +271,7 @@ export class VrchatLog extends EventEmitter {
       this.pairWorld();
       return;
     }
-    const room = raw.match(/Entering Room: (.+)$/);
+    const room = msg.match(/^Entering Room: (.+)$/);
     if (room) {
       this.snap.world = (room[1] ?? '').trim();
       this.pendingRoom = { name: this.snap.world, at };
@@ -254,15 +280,15 @@ export class VrchatLog extends EventEmitter {
     }
 
     const self =
-      raw.match(/User Authenticated: (.+?) \(usr_/) ??
-      raw.match(/Initialized PlayerAPI "(.+)" is local/);
+      msg.match(/^User Authenticated: (.+?) \(usr_/) ??
+      msg.match(/^Initialized PlayerAPI "(.+)" is local/);
     if (self) {
       const name = (self[1] ?? '').trim();
       if (name) this.emit('self', name);
       return;
     }
 
-    const join = raw.match(/OnPlayerJoined\s+(.+?)(?:\s\((usr_[^)]+)\))?\s*$/);
+    const join = msg.match(/^OnPlayerJoined\s+(.+?)(?:\s\((usr_[^)]+)\))?\s*$/);
     if (join) {
       const name = (join[1] ?? '').trim();
       if (name) {
@@ -276,7 +302,7 @@ export class VrchatLog extends EventEmitter {
       return;
     }
 
-    const leave = raw.match(/OnPlayerLeft\s+(.+?)(?:\s\((usr_[^)]+)\))?\s*$/);
+    const leave = msg.match(/^OnPlayerLeft\s+(.+?)(?:\s\((usr_[^)]+)\))?\s*$/);
     if (leave) {
       const name = (leave[1] ?? '').trim();
       if (name) {
@@ -289,19 +315,18 @@ export class VrchatLog extends EventEmitter {
       return;
     }
 
-    // Leaving the world / quitting VRChat.
-    if (raw.includes('OnLeftRoom') || raw.includes('OnDestroy')) {
+    if (msg.startsWith('OnLeftRoom')) {
       this.snap.inWorld = false;
       this.snap.playerCount = 0;
       this.playersSeen.clear();
-      if (raw.includes('OnLeftRoom')) this.emit('leftRoom', at);
+      this.emit('leftRoom', at);
       return;
     }
 
     // Avatar switch: "Switching <something> to avtr_<id>" or
     // "Initialized player <displayName> ..." — name often appears only in
     // the metadata fetch line. We try a couple of forms.
-    const avtr = raw.match(/Switching .* to (.+?)(?:\s\(avtr_|$)/);
+    const avtr = msg.match(/^Switching .* to (.+?)(?:\s\(avtr_|$)/);
     if (avtr) {
       const name = (avtr[1] ?? '').trim();
       if (name && !name.startsWith('avtr_')) this.snap.avatar = name;

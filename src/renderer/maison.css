@@ -395,7 +395,7 @@
 :root[data-theme='maison'] .ctl-tag,
 :root[data-theme='maison'] .ctl-eyebrow {
   margin: 0;
-  font: 600 10.5px/1 var(--font-ui);
+  font: 600 11px/1 var(--font-ui);
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--muted);
@@ -436,7 +436,7 @@
   justify-content: space-between;
 }
 :root[data-theme='maison'] .tele-card-head .mono {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--muted);
 }
 :root[data-theme='maison'] .tele-big {
@@ -1017,7 +1017,7 @@
 }
 :root[data-theme='maison'] .st-now-eyebrow {
   margin: 0;
-  font: 600 10.5px/1 var(--font-ui);
+  font: 600 11px/1 var(--font-ui);
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1141,7 +1141,7 @@
 }
 :root[data-theme='maison'] .np-eyebrow {
   margin: 0;
-  font: 600 10.5px/1 var(--font-ui);
+  font: 600 11px/1 var(--font-ui);
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1559,7 +1559,7 @@
 }
 :root[data-theme='maison'] .set-eyebrow {
   margin: 0 0 8px;
-  font: 600 10.5px/1 var(--font-ui);
+  font: 600 11px/1 var(--font-ui);
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1839,7 +1839,7 @@
   align-items: center;
   gap: 10px;
   margin: 0;
-  font: 600 10.5px/1 var(--font-ui);
+  font: 600 11px/1 var(--font-ui);
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--muted);
