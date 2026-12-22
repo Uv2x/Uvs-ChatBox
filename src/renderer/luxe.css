@@ -103,7 +103,6 @@ body {
   gap: 2px;
   margin: 0 -12px;
   padding: 0 12px;
-  scrollbar-color: var(--line) transparent;
 }
 .sb-item {
   position: relative;

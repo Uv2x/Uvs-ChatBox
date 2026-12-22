@@ -411,6 +411,14 @@ function showWindow(): void {
   win.focus();
 }
 
+/** Folder a file was last picked from. Electron opens every picker in
+ *  Downloads otherwise. Settings are exported to Documents, so start there. */
+const pickedFrom = new Map<'settings' | 'sound', string>();
+const startIn = (what: 'settings' | 'sound') => {
+  const dir = pickedFrom.get(what) ?? (what === 'settings' ? app.getPath('documents') : '');
+  return dir ? { defaultPath: dir } : {};
+};
+
 function createWindow(): void {
   const s = store.get();
   win = new BrowserWindow({
@@ -2119,10 +2127,12 @@ function registerIpc(): void {
   safeHandle(IPC.IMPORT_SETTINGS, null, async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win ?? undefined!, {
       title: 'Import settings',
+      ...startIn('settings'),
       properties: ['openFile'],
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
     if (canceled || !filePaths[0]) return { ok: false, reason: 'cancelled' };
+    pickedFrom.set('settings', path.dirname(filePaths[0]));
     try {
       const raw = await fsp.readFile(filePaths[0], 'utf-8');
       const parsed = JSON.parse(raw);
@@ -2319,11 +2329,13 @@ function registerIpc(): void {
   safeHandle(IPC.MOTION_PICK_SOUND, null, async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(win ?? undefined!, {
       title: 'Choose a sound',
+      ...startIn('sound'),
       properties: ['openFile'],
       filters: [{ name: 'Sound', extensions: MOTION_EXTS }],
     });
     const src = filePaths[0];
     if (canceled || !src) return null;
+    pickedFrom.set('sound', path.dirname(src));
     const ext = path.extname(src).slice(1).toLowerCase();
     if (!MOTION_EXTS.includes(ext)) return { error: 'Pick an MP3, WAV, OGG, FLAC or M4A file.' };
     const st = await fsp.stat(src);
@@ -2974,7 +2986,7 @@ app.whenReady().then(async () => {
   // microphone access; the Speech-to-Text feature is unaffected (it uses
   // Windows's UWP SpeechRecognizer, not the renderer mic).
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-    // Electron 28's permission strings: "media" covers mic + camera
+    // Electron's permission strings: "media" covers mic + camera
     // requests issued by getUserMedia().
     if (permission === 'media') {
       log.info('[perm] granting renderer permission "media"');

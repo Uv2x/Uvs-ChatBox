@@ -643,7 +643,6 @@ body:has(> #app-bg[style*='block']) .pz-aurora {
   margin-right: -10px;
   padding-right: 10px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 :root[data-theme='prism'] .pz-stage {
   position: relative;
