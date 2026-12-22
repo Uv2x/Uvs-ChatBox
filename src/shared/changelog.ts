@@ -13,10 +13,25 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.17',
+    date: '2026-12-22',
+    changes: [
+      '⚙️ The app now runs on a much newer engine (Electron 45), with years of security and stability fixes. Your settings stay as they are.',
+    ],
+  },
+  {
+    version: '1.1.16',
+    date: '2026-12-22',
+    changes: [
+      '🧹 Avatar Counters is gone: its page, its chatbox line and its saved counts. Everything else stays as you set it.',
+      '⚡ The app’s window does far less work when your avatar sends lots of signals.',
+      '🩹 If the window ever freezes, it starts again by itself, and it no longer stays running after you quit.',
+    ],
+  },
+  {
     version: '1.1.15',
     date: '2026-12-22',
     changes: [
-      '👉 New: Avatar Counters. Count boops, headpats or anything else your avatar can sense, and show it in your chatbox, like “booped 12x”.',
       '🪩 New: Quiet in Clubs. In club worlds your song leaves the chatbox and Music Through Mic stops, so you don’t play over the DJ. It all comes back when you leave.',
       '⌨️ New: keyboard shortcuts to dictate, clear the chatbox, pause everything or run any of your voice commands. Set them on the Voice & Shortcuts page.',
       '🗺️ World & Players has its own page: show the world you’re in and how many people are there.',
