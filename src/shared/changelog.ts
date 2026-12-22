@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.15',
+    date: '2026-12-22',
+    changes: [
+      '👉 New: Avatar Counters. Count boops, headpats or anything else your avatar can sense, and show it in your chatbox, like “booped 12x”.',
+      '🪩 New: Quiet in Clubs. In club worlds your song leaves the chatbox and Music Through Mic stops, so you don’t play over the DJ. It all comes back when you leave.',
+      '⌨️ New: keyboard shortcuts to dictate, clear the chatbox, pause everything or run any of your voice commands. Set them on the Voice & Shortcuts page.',
+      '🗺️ World & Players has its own page: show the world you’re in and how many people are there.',
+      '🔧 Many fixes: the live timer and half-typed text stay when you switch tabs, slow update speeds keep your text up and your lines taking turns, Undo only takes back your last message, and live updates stay off after Stop.',
+    ],
+  },
+  {
     version: '1.1.14',
     date: '2026-12-22',
     changes: [
