@@ -3,6 +3,7 @@
 
 import { transformFont, type FontStyle } from './fontTransformer';
 import { applyTextEffects } from './textEffects';
+import { applyCaps, type BubbleLook } from './bubbleLab';
 
 /** VRChat's limits: 144 UTF-16 units (C#'s string.Length) and 9 lines. */
 export const CHATBOX_MAX_LEN = 144;
@@ -12,12 +13,14 @@ export interface ChatboxStyle {
   font?: FontStyle | string;
   /** *bold* _italic_ ~strike~ */
   markdown?: boolean;
+  caps?: BubbleLook['caps'];
 }
 
-/** The message as it leaves: effects first (they become non-ASCII glyphs the
+/** The words as they leave: effects first (they become non-ASCII glyphs the
  *  font then leaves alone), then the font. */
 export function styleChatbox(text: string, style: ChatboxStyle): string {
-  const effected = style.markdown ? applyTextEffects(text) : text;
+  const cased = applyCaps(text, style.caps ?? 'typed');
+  const effected = style.markdown ? applyTextEffects(cased) : cased;
   return transformFont(effected, (style.font ?? 'plain') as FontStyle);
 }
 

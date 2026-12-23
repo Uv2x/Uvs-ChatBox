@@ -24,6 +24,9 @@ export interface HealthContext {
     listenError: string;
     lastInboundAt: number;
     totalSent: number;
+    /** Our own port, that VRChat is told about; 0 = none. */
+    ownPort: number;
+    ownWorks: boolean;
   };
   liveRunning: boolean;
   weatherEnabled: boolean;
@@ -205,7 +208,8 @@ export async function runSystemCheck(ctx: HealthContext): Promise<HealthCheck[]>
       async () => {
         const id = 'osc_in';
         const label = 'VRChat → App (mute, AFK, params)';
-        if (o.listenError) {
+        // With a port of our own, the shared one isn't needed.
+        if (o.listenError && !o.ownPort) {
           return {
             id,
             label,
@@ -225,7 +229,12 @@ export async function runSystemCheck(ctx: HealthContext): Promise<HealthCheck[]>
         if (!(await vrchatP)) return { id, label, status: 'off', detail: 'Start VRChat to test' };
         const since = Date.now() - o.lastInboundAt;
         if (o.lastInboundAt && since < 5 * 60_000) {
-          return { id, label, status: 'ok', detail: `Receiving · last message ${ago(since)} ago` };
+          return {
+            id,
+            label,
+            status: 'ok',
+            detail: `Receiving${o.ownWorks ? ' on its own port' : ''} · last message ${ago(since)} ago`,
+          };
         }
         if (o.lastInboundAt) {
           return {
@@ -243,7 +252,9 @@ export async function runSystemCheck(ctx: HealthContext): Promise<HealthCheck[]>
             label,
             status: 'error',
             detail: `Nothing received — ${others.join(', ')} also listens on port ${o.listenPort}`,
-            fix: "Only one app gets VRChat's messages. Close the other app, or give it a different port.",
+            fix: o.ownPort
+              ? 'Restart VRChat, so it finds this app. If that doesn’t help, close the other app.'
+              : "Only one app gets VRChat's messages. Turn on “Let VRChat find this app” on the Connection tab, or close the other app.",
           };
         }
         return {

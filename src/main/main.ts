@@ -21,6 +21,7 @@ import log from 'electron-log';
 import type { ZodSchema } from 'zod';
 import type { AppUpdater, ProgressInfo, UpdateInfo } from 'electron-updater';
 import { OscManager } from './osc';
+import { OscQuery } from './oscQuery';
 import { StatsCollector } from './stats';
 import { BatteryCollector } from './battery';
 import { MediaCollector } from './media';
@@ -51,7 +52,11 @@ import {
 import { VrchatProcessWatcher } from './vrchatWatch';
 // One shared "is SteamVR up?" check (cached 15 s): a headset toast while
 // it's closed would launch SteamVR.
+import { UpdateMarker, isNewerVersion } from './updateMarker';
 import { VRNotifier, steamVrRunning } from './vrNotify';
+import { toastImage } from './toastImage';
+import { toastLook, type Toast, type ToastKind } from '../shared/toastCard';
+import { WaterClock, waterConfig, waterLine } from '../shared/water';
 import { SessionRecorder, SessionHistory, mergeRecap, recapNotifyText } from './sessionRecap';
 import { FriendAlerter } from './friendAlerts';
 import { MotionDetector } from './motion';
@@ -66,7 +71,18 @@ import { runSystemCheck } from './health';
 import { AiClient } from './ai';
 import type { FontStyle } from '../shared/fontTransformer';
 import { pillWay } from '../shared/chatboxText';
+import { FRAME_MOVE_MS } from '../shared/frames';
+import { LAB_SAMPLE, labConfig, labMoves } from '../shared/bubbleLab';
 import { PinRotation, turnOver } from '../shared/pinRotation';
+import { pageAt, pageMs, pagesFor, pagesMs, turnMs, wholeLines } from '../shared/pages';
+import {
+  GameTable,
+  gamesConfig,
+  type GameId,
+  type GamePlayed,
+  type GameResult,
+} from '../shared/games';
+import { Pager } from './pager';
 import { SCHEDULE_SHOW_MS, nextDue } from '../shared/schedule';
 import { NO_CLUB, clubState, type ClubState } from '../shared/clubs';
 import { PressGate, hotkeyList, type HotkeyProblem } from '../shared/hotkeys';
@@ -98,6 +114,7 @@ import {
   MessageTextSchema,
   TypingSchema,
   IdSchema,
+  PlayGameSchema,
 } from '../shared/ipcSchemas';
 
 // ---- Logging (item §9) ---------------------------------------------------
@@ -117,6 +134,13 @@ process.on('uncaughtException', (err) => {
 });
 
 const osc = new OscManager();
+const oscQuery = new OscQuery(
+  () => osc.openOwnPort(),
+  () => osc.closeOwnPort(),
+);
+/** VRChat on a standalone headset can't reach what we announce on this PC. */
+const reconfigureOscQuery = (s: AppSettings): void =>
+  oscQuery.setEnabled(s.oscQuery !== false && !isRemoteHost(s.osc.ip));
 const sysStats = new StatsCollector();
 const batterySvc = new BatteryCollector(() => store.get().questAdbPath);
 const media = new MediaCollector();
@@ -159,7 +183,7 @@ const vrchatWatch = new VrchatProcessWatcher();
 // auto-stopped when VRChat exits — this flag keeps the two apart.
 let liveAutoStartedByVrchat = false;
 // SteamVR in-headset toast notifier (PCVR only).
-const vrNotifier = new VRNotifier();
+const vrNotifier = new VRNotifier(() => toastLook(store.get().vrNotifications), toastImage);
 // Session recap: collects the current VRChat session from the log + media
 // reader; finished sessions go to userData/sessions.json.
 const sessionRecorder = new SessionRecorder();
@@ -170,7 +194,7 @@ let sessionSongTimer: NodeJS.Timeout | null = null;
 // Friend alerts: toast when someone on the list joins your instance.
 const friendAlerts = new FriendAlerter({
   config: () => store.get().friendAlerts,
-  send: (text) => void alertUser(text),
+  send: (text) => void alertUser('friend', text),
 });
 // Movement sounds: VRChat movement parameters -> walk/run/jump… events that
 // the renderer turns into sounds (it owns audio output + device choice).
@@ -213,6 +237,9 @@ let discordTimer: NodeJS.Timeout | null = null;
 // device climbs back above the threshold — avoids spamming every tick.
 const lowBatteryWarned = new Set<string>();
 let lowBatteryTimer: NodeJS.Timeout | null = null;
+const waterClock = new WaterClock();
+let waterTimer: NodeJS.Timeout | null = null;
+let waterCount = 0;
 // Anthropic / Claude client. Reads its config (api key, model, persona,
 // per-feature toggles) lazily via a getter so the user can change it in
 // Settings without restarting the app.
@@ -246,27 +273,102 @@ function visiblePins(settings: AppSettings, now = Date.now()) {
   );
 }
 
-/** Returns the chatbox lines to show for the currently-pinned items.
- *  - Rotation ON (default) + 2+ pins → returns just ONE pin, advancing on
- *    the pinRotateSec clock so they cycle round-robin (no stacking).
- *  - Rotation OFF, or ≤1 pin → returns all pins (legacy stacked behavior).
- *  Shared by the main live loop and the lyric fast-path so they agree. */
-function getPinnedTexts(settings: AppSettings): string[] {
+/** The chatbox lines for the pinned items.
+ *  - Rotation on (default): one pin at a time, on the pinRotateSec clock.
+ *  - Rotation off: all of them, under each other.
+ *  What is too long for the chatbox comes one page at a time (`paged`). */
+function pinnedNow(settings: AppSettings): { texts: string[]; paged: boolean } {
   const now = Date.now();
   const items = visiblePins(settings, now);
-  if (items.length === 0) return [];
+  if (items.length === 0) return { texts: [], paged: false };
 
-  const rotate = settings.pinRotate !== false; // default ON
-  if (!rotate || items.length === 1) {
-    return items.map((p) => p.text);
+  let texts = items.map((p) => p.text);
+  if (settings.pinRotate !== false) {
+    const everySec = settings.pinRotateSec ?? 5;
+    const pick = pinRotation.pick(
+      items,
+      {
+        everySec,
+        shuffle: settings.pinShuffle === true,
+        turnMs: (p) => turnMs(pagesFor(p.text, settings), everySec),
+      },
+      now,
+    );
+    texts = pick ? [pick.text] : [];
   }
+  const pages = pagesFor(texts.join('\n'), settings);
+  if (pages.length < 2) return { texts, paged: false };
+  return { texts: [pageAt(pages, now - pinRotation.shownSince())], paged: true };
+}
 
-  const pick = pinRotation.pick(
-    items,
-    { everySec: settings.pinRotateSec ?? 5, shuffle: settings.pinShuffle === true },
-    now,
+/** Shown alone for a while, before the normal chatbox comes back: the result
+ *  of a game, or a long message that isn't pinned. */
+let moment: { pages: string[]; since: number; until: number } | null = null;
+
+function momentNow(): string | null {
+  const now = Date.now();
+  if (moment && now >= moment.until) moment = null;
+  return moment && pageAt(moment.pages, now - moment.since);
+}
+
+/** With live updates off there is no loop to turn the pages. */
+const pager = new Pager((text) => {
+  void osc.sendChatbox(text, true, false).catch((e) => log.warn('[osc] send failed:', e));
+});
+
+/** Something else is up now, or nothing should be. */
+function endMoment(): void {
+  moment = null;
+  pager.stop();
+}
+
+/** A long message went out without being pinned: show the rest of it. */
+function showPages(pages: string[]): void {
+  endMoment();
+  if (pages.length < 2) return;
+  const since = Date.now();
+  moment = { pages, since, until: since + pagesMs(pages) };
+  if (liveTimer) return;
+  const steps = pages.map((text) => ({ text, ms: pageMs(text) }));
+  pager.start(
+    steps,
+    () => {
+      moment = null;
+      if (store.get().refreshLoop.enabled) keepAliveNow();
+    },
+    true,
   );
-  return pick ? [pick.text] : [];
+}
+
+const gameTable = new GameTable();
+let lastGame: GamePlayed | null = null;
+
+function playGame(game: GameId, question = ''): GameResult {
+  const s = store.get();
+  osc.configure(s.osc);
+  if (osc.isExternalChatbox()) return { ok: false, reason: 'external' };
+  if (osc.isPaused()) return { ok: false, reason: 'paused' };
+  const text = gameTable.play(game, s.games, question);
+  const pages = pagesFor(text, s);
+  const since = Date.now();
+  const ms = Math.max(gamesConfig(s.games).showSec * 1000, pagesMs(pages));
+  endMoment();
+  moment = { pages, since, until: since + ms };
+  lastGame = { game, text, at: since };
+  win?.webContents.send(IPC.GAME_LAST, lastGame);
+  if (liveTimer) {
+    soundWanted = true;
+    paceTick().catch((e) => log.warn('[game] send failed:', e));
+    return { ok: true, text };
+  }
+  const steps = pages.length > 1 ? pages.map((p) => ({ text: p, ms: pageMs(p) })) : [{ text, ms }];
+  pager.start(steps, () => {
+    moment = null;
+    // Back to what was up before, or nothing.
+    if (engine.getState().lastSentText && store.get().refreshLoop.enabled) keepAliveNow();
+    else void osc.clear().catch((e) => log.warn('[osc] clear failed:', e));
+  });
+  return { ok: true, text };
 }
 // Wall-clock anchor used to estimate the current playback position between
 // Windows Media Session updates (which can be stale).
@@ -542,6 +644,7 @@ function ensureTray(): void {
 async function pauseAll(paused: boolean): Promise<void> {
   osc.setPaused(paused);
   if (paused) {
+    endMoment();
     // Don't leave the last line up. An empty message passes the pause.
     try {
       await osc.clear();
@@ -789,15 +892,19 @@ function sendMotion(p: MotionPush): void {
 }
 
 async function alertUser(
+  kind: ToastKind,
   text: string,
   opts: { title?: string; desktopToo?: boolean } = {},
 ): Promise<void> {
   let shownInHeadset = false;
   if (vrchatVrMode !== 0 && (await steamVrRunning())) {
-    const r = await vrNotifier.notify(text, {
-      queue: true,
-      holdMs: (store.get().vrNotifications?.durationSec ?? 6) * 1000,
-    });
+    const r = await vrNotifier.notify(
+      { kind, text },
+      {
+        queue: true,
+        holdMs: (store.get().vrNotifications?.durationSec ?? 6) * 1000,
+      },
+    );
     shownInHeadset = r.ok;
   }
   if ((shownInHeadset && !opts.desktopToo) || !Notification.isSupported()) return;
@@ -817,7 +924,7 @@ async function finishSession(startedAt: number | null): Promise<void> {
   win?.webContents.send(IPC.SESSIONS_UPDATED);
   log.info(`[sessionRecap] saved: ${recapNotifyText(recap).replace(/\n/g, ' | ')}`);
   if (s.sessionRecap.notify) {
-    void alertUser(recapNotifyText(recap), { title: 'Session recap', desktopToo: true });
+    void alertUser('recap', recapNotifyText(recap), { title: 'Session recap', desktopToo: true });
   }
 }
 
@@ -1206,7 +1313,8 @@ function turnsKey(settings: AppSettings): string {
   const a = lastAudio;
   const unmuted = !a.muted && !a.deafened && Date.now() - (a.mutedAt ?? a.changedAt) < 5000;
   return JSON.stringify([
-    getPinnedTexts(settings),
+    momentNow(),
+    pinnedNow(settings).texts,
     second ? [secondaryCycleIndex, secondaryTz] : 0,
     moduleEnabled(settings, 'timezone') ? tzIndex : 0,
     sourcesWanted(settings).mute && unmuted,
@@ -1215,8 +1323,12 @@ function turnsKey(settings: AppSettings): string {
 
 /** The chatbox text from the last readings: nothing is read again. */
 function composeNow(settings: AppSettings): string {
+  const alone = momentNow();
+  if (alone !== null) return alone;
   const m = lastMedia;
-  return composeChatbox({
+  // Picked last: a pin removed while the readings came in is gone.
+  const pinned = pinnedNow(settings);
+  const text = composeChatbox({
     settings,
     media: m,
     stats: lastStats,
@@ -1230,9 +1342,10 @@ function composeNow(settings: AppSettings): string {
     weather: lastWeather,
     sessionStartAt: vrchatWatch.runningSince(),
     ping: lastPing,
-    // Picked last: a pin removed while the readings came in is gone.
-    pinnedTexts: getPinnedTexts(settings),
+    pinnedTexts: pinned.texts,
   });
+  // A page leaves little room: no half lines under it.
+  return pinned.paged ? wholeLines(text, settings) : text;
 }
 
 /** Everything the window shows live. */
@@ -1265,14 +1378,21 @@ async function paceTick(): Promise<void> {
   if (osc.isPaused() || osc.isExternalChatbox()) return;
   const settings = store.get();
   takeTurns(settings);
-  if (turnsKey(settings) !== shownTurns) {
+  // Noted before the text is made: a turn that ends in between isn't missed.
+  const turns = turnsKey(settings);
+  if (turns !== shownTurns) {
     const text = composeNow(settings);
-    shownTurns = turnsKey(settings);
+    shownTurns = turns;
     if (!text.trim()) return gatherAndSend(settings); // empties the chatbox
     tellPreview(text);
     if (text !== lastChatboxSent) return sendLive(text, settings);
   }
-  if (lastChatboxSent && Date.now() - lastChatboxSentAt >= KEEP_ALIVE_MS) {
+  const moves = labMoves(labConfig(settings.bubbleLook));
+  if (
+    lastChatboxSent &&
+    // 100 ms less: timers can fire a hair early.
+    Date.now() - lastChatboxSentAt >= (moves ? FRAME_MOVE_MS - 100 : KEEP_ALIVE_MS)
+  ) {
     await sendLive(lastChatboxSent, settings);
   }
 }
@@ -1393,10 +1513,13 @@ function warnLowBattery(
         // Queued, so a toast already on screen doesn't swallow it; if it
         // still couldn't show (SteamVR closed), try again next update.
         void vrNotifier
-          .notify(`🔋 ${d.name} battery ${d.percent}%`, {
-            holdMs: (settings.vrNotifications?.durationSec ?? 6) * 1000,
-            queue: true,
-          })
+          .notify(
+            { kind: 'battery', text: `🔋 ${d.name} battery ${d.percent}%` },
+            {
+              holdMs: (settings.vrNotifications?.durationSec ?? 6) * 1000,
+              queue: true,
+            },
+          )
           .then((r) => {
             if (!r.ok) lowBatteryWarned.delete(d.name);
           });
@@ -1405,6 +1528,26 @@ function warnLowBattery(
       lowBatteryWarned.delete(d.name); // re-arm past a hysteresis gap
     }
   }
+}
+
+/** The water reminder, in the headset only. */
+function showWater(): ReturnType<VRNotifier['notify']> {
+  return vrNotifier.notify(
+    { kind: 'water', text: waterLine(waterCount++) },
+    {
+      holdMs: (store.get().vrNotifications?.durationSec ?? 6) * 1000,
+      queue: true,
+    },
+  );
+}
+
+/** Runs every minute. Needs none of the VR Notifications switches. */
+async function checkWater(): Promise<void> {
+  const water = waterConfig(store.get().water);
+  if (!water.enabled) return;
+  if (!waterClock.tick(Date.now(), await steamVrRunning(), water.everyMin)) return;
+  const r = await showWater();
+  if (!r.ok) waterClock.missed(water.everyMin);
 }
 
 /** The alert has to come with live updates off too. */
@@ -1480,8 +1623,9 @@ async function gatherAndSendInner(settings: AppSettings): Promise<void> {
   lastLyric = currentLyric;
 
   takeTurns(settings);
+  const turns = turnsKey(settings);
   const text = composeNow(settings);
-  shownTurns = turnsKey(settings);
+  shownTurns = turns;
   tellPreview(text);
 
   if (text.trim().length === 0) {
@@ -1598,17 +1742,19 @@ async function lyricFastTickInner(settings: AppSettings): Promise<void> {
   }
 }
 
-/** Font, text effects and pill: how every message looks. */
+/** Font, text effects, pill and Bubble Lab: how every message looks. */
 function applyChatboxLook(settings: AppSettings): void {
   osc.setChatboxFont((settings.chatboxFont ?? 'plain') as FontStyle);
   osc.setChatboxMarkdown(!!settings.chatboxMarkdown);
   osc.setPill(pillWay(settings.pill));
+  osc.setLook(labConfig(settings.bubbleLook));
   // The words are the same but not how or where they show, so the live loop
   // has to send them again.
   const look = JSON.stringify([
     settings.chatboxFont,
     !!settings.chatboxMarkdown,
     pillWay(settings.pill),
+    settings.bubbleLook,
     !!settings.externalChatbox,
     settings.osc.ip,
     settings.osc.port,
@@ -1621,6 +1767,7 @@ let shownLook = '';
 
 function startLive(settings: AppSettings, explicit = false): void {
   if (explicit) explicitLive = true;
+  pager.stop(); // the loop goes on with it
   clearLiveTimers();
   osc.configure(settings.osc);
   applyChatboxLook(settings);
@@ -1692,6 +1839,7 @@ function stopLive(): void {
     engine.setState({ lastSentText: '' });
   }
   clearLiveTimers();
+  endMoment();
   tellLive();
 }
 
@@ -1794,6 +1942,7 @@ let wasPinning = true;
  *  save, a reset, an import and a restore all go through here. */
 function applySettings(settings: AppSettings): void {
   osc.configure(settings.osc);
+  reconfigureOscQuery(settings);
   applyChatboxLook(settings);
   osc.setExternalChatbox(!!settings.externalChatbox);
   safety?.update(settings.safety);
@@ -1963,15 +2112,17 @@ function registerIpc(): void {
     return true;
   });
 
-  safeHandle(IPC.PILL_TEST, null, async (): Promise<SendResult> => {
+  const sendTest = async (text: string): Promise<SendResult> => {
     const s = store.get();
     osc.configure(s.osc);
     if (osc.isExternalChatbox()) return { ok: false, reason: 'external' };
     if (osc.isPaused()) return { ok: false, reason: 'paused' };
-    await osc.sendChatbox('Pill test ✓', true, false);
+    await osc.sendChatbox(text, true, false);
     putBackSoon();
     return { ok: true };
-  });
+  };
+  safeHandle(IPC.PILL_TEST, null, () => sendTest('Pill test ✓'));
+  safeHandle(IPC.LOOK_TEST, null, () => sendTest(LAB_SAMPLE));
 
   safeHandle(IPC.START_LIVE, null, () => {
     liveAutoStartedByVrchat = false;
@@ -2185,6 +2336,8 @@ function registerIpc(): void {
   safeHandle(IPC.HOTKEY_PROBLEMS, null, () => hotkeyProblems);
   safeHandle(IPC.HOTKEY_HOLD, null, (hold) => holdHotkeys(hold === true));
   safeHandle(IPC.CLUB_STATE, null, () => club);
+  safeHandle(IPC.GAME_PLAY, PlayGameSchema, ({ game, question }) => playGame(game, question));
+  safeHandle(IPC.GAME_LAST, null, () => lastGame);
   // What Discord presence would show right now (panel preview).
   safeHandle(IPC.DISCORD_PREVIEW, null, () => discordLines(store.get()));
 
@@ -2301,11 +2454,21 @@ function registerIpc(): void {
 
   // ---- SteamVR in-headset notification (manual test) ----
   safeHandle(IPC.VR_NOTIFY_TEST, null, () =>
-    vrNotifier.notify("Uv's Chat Box — VR notifications are working ✅", {
-      force: true,
-      holdMs: (store.get().vrNotifications?.durationSec ?? 6) * 1000,
-    }),
+    vrNotifier.notify(
+      { kind: 'info', text: '✅ VR notifications are working' },
+      {
+        force: true,
+        holdMs: (store.get().vrNotifications?.durationSec ?? 6) * 1000,
+      },
+    ),
   );
+
+  // The card on the VR Notifications page, the same picture as in VR.
+  safeHandle(IPC.VR_TOAST_PREVIEW, null, async () => {
+    const png = await toastImage({ kind: 'water', text: waterLine(0) });
+    return png ? `data:image/png;base64,${png.toString('base64')}` : '';
+  });
+  safeHandle(IPC.WATER_TEST, null, () => showWater());
 
   // ---- Session recap + friend alerts ----
   safeHandle(IPC.SESSIONS_LIST, null, async () => {
@@ -2366,7 +2529,7 @@ function registerIpc(): void {
   safeHandle(IPC.PING_NOW, null, () => pinger.read(currentPingTarget(store.get())));
 
   safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
-    await alertUser('👋 Test: a friend joined your instance');
+    await alertUser('friend', '👋 Test: a friend joined your instance');
     return true;
   });
   safeHandle(IPC.APP_VERSION, null, () => app.getVersion());
@@ -2439,6 +2602,7 @@ function applyProfile(profileId: string): void {
   if (!next) return;
   void store.save(next).catch((e) => log.error('[settings] save failed:', e));
   osc.configure(next.osc);
+  reconfigureOscQuery(next);
   applyChatboxLook(next);
   refreshLiveSoon(0);
   afkDet.setRemoteTarget(isRemoteHost(next.osc.ip));
@@ -2522,22 +2686,29 @@ function startRefreshLoop(): void {
   refreshMs = ms;
   if (!ms) return;
   refreshTimer = setInterval(() => {
-    // While the live cycle loop is running it already owns keep-alive:
-    // every tick re-sends the composed line (pins + modules) with its own
-    // 15s keep-alive window. A raw lastSentText re-send here would (a)
-    // flash the lone text over the composed cycle output and (b) — before
-    // the noPin flag existed — land a DUPLICATE pin in the default
-    // 'manual' slot ("pressing Available puts it twice" bug).
-    if (liveTimer) return;
-    const st = engine.getState();
-    if (st.lastSentText) {
-      // Re-send through the engine so the safety rate-limit still applies.
-      // noPin: this text is already pinned under its real key (status:*/
-      // manual:*) — don't re-pin it. bypassDedupe: re-sending identical
-      // text is the entire point of a keep-alive.
-      void engine.run({ kind: 'sendText', text: st.lastSentText, noPin: true, bypassDedupe: true });
-    }
+    // The pages of a long message, or a game, are being shown.
+    if (pager.busy) return;
+    keepAliveNow();
   }, ms);
+}
+
+/** Send the last message again, so VRChat doesn't let it fade. */
+function keepAliveNow(): void {
+  // While the live cycle loop is running it already owns keep-alive:
+  // every tick re-sends the composed line (pins + modules) with its own
+  // 15s keep-alive window. A raw lastSentText re-send here would (a)
+  // flash the lone text over the composed cycle output and (b) — before
+  // the noPin flag existed — land a DUPLICATE pin in the default
+  // 'manual' slot ("pressing Available puts it twice" bug).
+  if (liveTimer) return;
+  const st = engine.getState();
+  if (st.lastSentText) {
+    // Re-send through the engine so the safety rate-limit still applies.
+    // noPin: this text is already pinned under its real key (status:*/
+    // manual:*) — don't re-pin it. bypassDedupe: re-sending identical
+    // text is the entire point of a keep-alive.
+    void engine.run({ kind: 'sendText', text: st.lastSentText, noPin: true, bypassDedupe: true });
+  }
 }
 
 function stopRefreshLoop(): void {
@@ -2614,9 +2785,13 @@ function watchWindow(w: BrowserWindow): void {
 // The feed (owner/repo) is baked into resources/app-update.yml at package
 // time from package.json "build.publish". Checks run in the background (20s
 // after launch, then every 4h) and also on demand. Downloading is opt-in with
-// progress; "Restart to update" installs it — and a downloaded update also
+// progress; "Restart to update" installs it without a window — and a downloaded update also
 // installs on the next normal quit (autoInstallOnAppQuit). See RELEASING.md.
 let updaterLoaded: AppUpdater | null = null;
+let updateStarted = false;
+const updateMarker = new UpdateMarker(() =>
+  path.join(app.getPath('userData'), 'update-started.json'),
+);
 let lastUpdate: UpdateStatus = { checking: false, available: false, currentVersion: '' };
 
 /** electron-updater errors can be a full HTTP dump; reduce them to one line
@@ -2654,24 +2829,14 @@ function updaterConfigured(): boolean {
   }
 }
 
-/** a > b for dotted numeric versions ("1.10.0" > "1.9.3"). */
-function isNewerVersion(a: string, b: string): boolean {
-  const pa = a.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
-  const pb = b.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d > 0;
-  }
-  return false;
-}
-
 function getAutoUpdater(): AppUpdater | null {
   if (updaterLoaded) return updaterLoaded;
   try {
     // Lazy require so the app runs even if the dep isn't installed yet.
     const { autoUpdater } = require('electron-updater') as { autoUpdater: AppUpdater };
     autoUpdater.autoDownload = false; // the user chooses when to download
-    autoUpdater.autoInstallOnAppQuit = true;
+    // Quiet too, so not after one that failed.
+    autoUpdater.autoInstallOnAppQuit = !lastUpdate.quietFailed;
     autoUpdater.logger = log;
     autoUpdater.on('update-available', (info: UpdateInfo) =>
       sendUpdate({
@@ -2750,14 +2915,22 @@ async function downloadUpdate(): Promise<boolean> {
   }
 }
 
-/** Quit and run the downloaded installer, then relaunch the app. isQuitting
- *  is set first so close-to-tray can't swallow the quit. */
+/** Quit, install the downloaded update without a window, and open the app
+ *  again. After a quiet update that failed, the normal installer opens. */
 function installUpdate(): boolean {
   const updater = getAutoUpdater();
-  if (!updater || !lastUpdate.downloaded) return false;
+  if (!updater || !lastUpdate.downloaded || updateStarted) return false;
+  updateStarted = true;
+  const quiet = !lastUpdate.quietFailed;
+  // Only once the app has closed: files still in use would stop the install.
+  // Ahead of electron-updater's own handler, which doesn't open the app again.
+  app.prependOnceListener('quit', () => {
+    if (quiet) updateMarker.leave(lastUpdate.latestVersion ?? '');
+    updater.quitAndInstall(quiet, true);
+  });
+  // Set first so close-to-tray can't swallow the quit.
   isQuitting = true;
-  // isSilent=false shows the installer; isForceRunAfter=true relaunches us.
-  setImmediate(() => updater.quitAndInstall(false, true));
+  setImmediate(() => app.quit());
   return true;
 }
 
@@ -2771,10 +2944,10 @@ async function toastStatus(label: string): Promise<void> {
   if (toasting) return;
   toasting = true;
   while (statusToast !== null) {
-    const text = `Status: ${statusToast}`;
+    const toast: Toast = { kind: 'status', text: statusToast };
     statusToast = null;
     const holdMs = (store.get().vrNotifications?.durationSec ?? 6) * 1000;
-    await vrNotifier.notify(text, { holdMs, queue: true }).catch(() => undefined);
+    await vrNotifier.notify(toast, { holdMs, queue: true }).catch(() => undefined);
   }
   toasting = false;
 }
@@ -2900,11 +3073,15 @@ function wireEventSources(): void {
   // instead of letting the lone phrase flash by itself. We honor that
   // only if live updates are actually running; otherwise sendText
   // already wrote directly to OSC.
+  engine.on('sent', showPages);
+  engine.on('play-game', (game: GameId) => void playGame(game));
   engine.on('pinned', (key: string) => {
+    endMoment();
     pinRotation.show(key, Date.now());
     soundWanted = true;
   });
   engine.on('cleared', () => {
+    endMoment();
     tellPreview('');
     lastChatboxSent = '';
     lastChatboxSentAt = 0;
@@ -2918,14 +3095,18 @@ function wireEventSources(): void {
       const s = store.get();
       if (!tick.added) {
         // Nothing else will empty it when that was the text on show.
-        if (tick.forgot) void osc.clear().catch((e) => log.warn('[osc] clear failed:', e));
+        if (tick.forgot) {
+          endMoment();
+          void osc.clear().catch((e) => log.warn('[osc] clear failed:', e));
+        }
       } else if (s.pinSentMessages !== false) {
         startLive(s, false);
       } else {
-        const text = engine.getState().lastSentText;
+        const pages = pagesFor(engine.getState().lastSentText, s);
         void osc
-          .sendChatbox(text, true, s.osc.playSound)
+          .sendChatbox(pages[0] ?? '', true, s.osc.playSound)
           .catch((e) => log.warn('[osc] send failed:', e));
+        showPages(pages);
       }
       return;
     }
@@ -3094,6 +3275,7 @@ app.whenReady().then(async () => {
   afkDet.setRemoteTarget(isRemoteHost(settings.osc.ip));
 
   osc.configure(settings.osc); // begin listening immediately for audio params
+  reconfigureOscQuery(settings);
   applyChatboxLook(settings);
   osc.setExternalChatbox(!!settings.externalChatbox);
   setConn({ health: 'connected', lastOkAt: Date.now() });
@@ -3124,7 +3306,7 @@ app.whenReady().then(async () => {
       kind: 'sendText',
       text: item.text,
       pinKey: `scheduled:${item.id}`,
-      pinForMs: SCHEDULE_SHOW_MS,
+      pinForMs: Math.max(SCHEDULE_SHOW_MS, pagesMs(pagesFor(item.text, cur))),
     });
     log.info(`[schedule] ${r.ok ? 'sent' : `blocked (${r.error})`} ${item.id}`);
   }, 5000);
@@ -3176,6 +3358,7 @@ app.whenReady().then(async () => {
   vrchatLog.on('update', checkClub);
   sessionSongTimer = setInterval(() => void sampleSessionSong(), 20_000);
   lowBatteryTimer = setInterval(() => void checkLowBattery(), 60_000);
+  waterTimer = setInterval(() => void checkWater(), 60_000);
   if (vrchatLogNeeded(settings)) vrchatLog.start();
 
   // Auto-start/stop the live loop with VRChat.exe. Only a loop the watcher
@@ -3205,7 +3388,12 @@ app.whenReady().then(async () => {
   // shortly after launch, then every 4 hours. Nothing downloads without the
   // user clicking — the renderer shows a banner when an update is available.
   if (updaterConfigured()) {
-    setTimeout(() => void checkForUpdate(), 20_000);
+    const quietFailed = updateMarker.failed(app.getVersion());
+    if (quietFailed) {
+      log.warn('[updater] the last quiet update did not go through');
+      sendUpdate({ quietFailed });
+    }
+    setTimeout(() => void checkForUpdate(), quietFailed ? 3_000 : 20_000);
     setInterval(() => void checkForUpdate(), 4 * 60 * 60_000);
   }
 
@@ -3239,6 +3427,7 @@ app.on('window-all-closed', () => {
   motion.dispose();
   if (sessionSongTimer) clearInterval(sessionSongTimer);
   if (lowBatteryTimer) clearInterval(lowBatteryTimer);
+  if (waterTimer) clearInterval(waterTimer);
   if (overlayRetry) clearInterval(overlayRetry);
   overlay.stop();
   vrNotifier.dispose();
@@ -3263,6 +3452,7 @@ app.on('window-all-closed', () => {
     scheduledStatusTimer = null;
   }
   globalShortcut.unregisterAll();
+  oscQuery.stop();
   osc.close();
   if (process.platform !== 'darwin') app.quit();
 });
@@ -3270,6 +3460,7 @@ app.on('window-all-closed', () => {
 // Make sure the tray icon goes away when the app really quits.
 app.on('before-quit', (e) => {
   isQuitting = true;
+  oscQuery.stop(); // says goodbye, so VRChat forgets our port
   // Finish writing settings first (a pin or change from the last second).
   if (!isFirstCopy || !engine || settingsWritten) return;
   e.preventDefault();
@@ -3293,6 +3484,10 @@ app.on('before-quit', (e) => {
   });
 });
 app.on('quit', () => {
+  // electron-updater installs a downloaded update now, quietly.
+  if (lastUpdate.downloaded && !lastUpdate.quietFailed && !updateStarted) {
+    updateMarker.leave(lastUpdate.latestVersion ?? '');
+  }
   if (tray && !tray.isDestroyed()) tray.destroy();
   tray = null;
 });

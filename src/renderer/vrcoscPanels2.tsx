@@ -3,6 +3,15 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { AppSettings, QuestAdbState } from '../shared/types';
+import {
+  TOAST_PLACES,
+  TOAST_SIZES,
+  TOAST_STYLES,
+  toastLook,
+  type ToastLook,
+} from '../shared/toastCard';
+import { Chips } from './bubbleLabPanel';
+import { WATER_MAX, WATER_MIN, waterConfig } from '../shared/water';
 import { Clock, Plus } from 'lucide-react';
 import { TokenToggles } from './tokenToggles';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
@@ -22,6 +31,23 @@ const VR_NOTIFY_DEFAULT: VrNotifyCfg = {
   durationSec: 6,
 };
 
+/** What you see in the headset, small, with a real card in it. */
+function ToastPreview({ look }: { look: ToastLook }) {
+  const [card, setCard] = useKept('vrnotify-card', '');
+  useEffect(() => {
+    if (!card) void window.chatbox.toastPreview().then(setCard, () => undefined);
+  }, [card, setCard]);
+  return (
+    <div className={`vrt-view ${look.place} ${look.size}`}>
+      {look.style === 'plain' ? (
+        <span className="vrt-plain">SteamVR shows its own plain message here.</span>
+      ) : (
+        card && <img src={card} alt="A water break notification" />
+      )}
+    </div>
+  );
+}
+
 export function VrNotifyPanel(props: { settings: AppSettings; onPersist: Persist }) {
   const { settings, onPersist } = props;
   const cfg = settings.vrNotifications ?? VR_NOTIFY_DEFAULT;
@@ -30,16 +56,20 @@ export function VrNotifyPanel(props: { settings: AppSettings; onPersist: Persist
   const save = (patch: Partial<VrNotifyCfg>) =>
     onPersist({ ...settings, vrNotifications: { ...cfg, ...patch } });
 
-  const runTest = async () => {
+  const water = waterConfig(settings.water);
+  const look = toastLook(cfg);
+
+  const runTest = async (show: () => ReturnType<typeof window.chatbox.vrNotifyTest>) => {
     setTesting(true);
     setResult('Sending… put your headset on.');
-    const r: { ok: boolean; error?: string; debug?: string } = await window.chatbox
-      .vrNotifyTest()
-      .catch((e: Error) => ({ ok: false, error: e.message }));
+    const r: { ok: boolean; error?: string; debug?: string } = await show().catch((e: Error) => ({
+      ok: false,
+      error: e.message,
+    }));
     setTesting(false);
     setResult(
       r.ok
-        ? '✅ Toast sent — you should have seen it in your headset.'
+        ? '✅ Sent. You should have seen it in your headset.'
         : `⚠ Failed: ${r.error ?? 'unknown'}${r.debug ? ` (${r.debug})` : ''}`,
     );
   };
@@ -51,8 +81,8 @@ export function VrNotifyPanel(props: { settings: AppSettings; onPersist: Persist
         title="VR Notifications"
         desc={
           <>
-            Pops a toast <b>inside your headset</b> for key events, so you don&apos;t have to check
-            the desktop window. SteamVR only (Quest Link / Air Link / Virtual Desktop).
+            Shows a message <b>inside your headset</b> for key events, so you don&apos;t have to
+            check the desktop window. SteamVR only (Quest Link / Air Link / Virtual Desktop).
           </>
         }
         toggle={{
@@ -87,21 +117,79 @@ export function VrNotifyPanel(props: { settings: AppSettings; onPersist: Persist
           </Field>
         </FeatSection>
 
-        <FeatSection title="Toast">
+        <FeatSection title="Water break">
+          <Check
+            checked={water.enabled}
+            onChange={(enabled) => onPersist({ ...settings, water: { ...water, enabled } })}
+            label="Remind me to drink water"
+            hint="Always on while you're in VR, also when the switch at the top is off."
+          />
+          <Field label="Every so many minutes in VR" className="narrow">
+            <NumberField
+              min={WATER_MIN}
+              max={WATER_MAX}
+              disabled={!water.enabled}
+              value={water.everyMin}
+              onCommit={(everyMin) => onPersist({ ...settings, water: { ...water, everyMin } })}
+            />
+          </Field>
+          <div className="row">
+            <button
+              className="btn ghost"
+              disabled={testing}
+              onClick={() => void runTest(window.chatbox.waterTest)}
+            >
+              Show me one now
+            </button>
+          </div>
+        </FeatSection>
+
+        <FeatSection title="Look" wide>
+          <div className="vrt">
+            <ToastPreview look={look} />
+            <div className="vrt-picks">
+              <Chips
+                label="Style"
+                names={TOAST_STYLES}
+                value={look.style}
+                onPick={(style) => save({ style })}
+              />
+              {look.style === 'card' && (
+                <>
+                  <Chips
+                    label="Where"
+                    names={TOAST_PLACES}
+                    value={look.place}
+                    onPick={(place) => save({ place })}
+                  />
+                  <Chips
+                    label="Size"
+                    names={TOAST_SIZES}
+                    value={look.size}
+                    onPick={(size) => save({ size })}
+                  />
+                </>
+              )}
+            </div>
+          </div>
           <Field label={`Stays on screen for ${cfg.durationSec ?? 6}s`}>
             <input
               type="range"
               min={2}
               max={20}
               step={1}
-              disabled={!cfg.enabled}
+              disabled={!cfg.enabled && !water.enabled}
               value={cfg.durationSec ?? 6}
               onChange={(e) => save({ durationSec: Number(e.target.value) })}
             />
           </Field>
           <div className="row">
-            <button className="btn ghost" disabled={testing} onClick={runTest}>
-              {testing ? 'Sending…' : 'Send test toast'}
+            <button
+              className="btn ghost"
+              disabled={testing}
+              onClick={() => void runTest(window.chatbox.vrNotifyTest)}
+            >
+              {testing ? 'Sending…' : 'Show a test'}
             </button>
           </div>
           {result && (

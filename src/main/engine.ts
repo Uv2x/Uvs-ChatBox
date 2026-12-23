@@ -3,6 +3,7 @@ import type { OscManager } from './osc';
 import type { SafetyGuard } from './safety';
 import type { Action, ActionResult, AppState, HistoryEntry, AppSettings } from '../shared/types';
 import type { PinnedItem } from '../shared/core';
+import { pagesFor } from '../shared/pages';
 
 /**
  * The central engine (spec §6). Everything that "does something" — quick
@@ -26,6 +27,9 @@ import type { PinnedItem } from '../shared/core';
  *   'cleared'                   when the chatbox was emptied
  *   'set-paused' (boolean)      when an action pauses or resumes the app
  *   'stop-dictation'            when an action stops the dictation
+ *   'play-game' (game)          when an action plays a chatbox game
+ *   'sent' (pages)              when text was sent without pinning it: the first
+ *                               page is up, main shows the others
  */
 export class ActionEngine extends EventEmitter {
   private osc: OscManager;
@@ -232,10 +236,12 @@ export class ActionEngine extends EventEmitter {
         // the keyboard.
         const again = action.bypassDedupe === true;
         const now = again || settings.osc.sendImmediately;
-        await this.osc.sendChatbox(text, now, !again && settings.osc.playSound);
+        const pages = now ? pagesFor(text, settings) : [text];
+        await this.osc.sendChatbox(pages[0] ?? text, now, !again && settings.osc.playSound);
         this.safety.commit(key, text, cooldown);
         // In the keyboard it isn't up yet: nothing to keep alive.
         this.setState({ lastSentText: now ? text : '', lastSentAt: Date.now() });
+        this.emit('sent', pages);
         return { ok: true, describe: `Sent: ${text}` };
       }
       case 'setStatus': {
@@ -325,6 +331,10 @@ export class ActionEngine extends EventEmitter {
       case 'stopDictation': {
         this.emit('stop-dictation');
         return { ok: true, describe: 'Stopped dictation' };
+      }
+      case 'playGame': {
+        this.emit('play-game', action.game);
+        return { ok: true, describe: `Played: ${action.game}` };
       }
       case 'delay': {
         await new Promise((r) => setTimeout(r, Math.max(0, action.ms)));

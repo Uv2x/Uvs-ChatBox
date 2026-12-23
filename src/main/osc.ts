@@ -1,9 +1,12 @@
 import { Client, Server } from 'node-osc';
 import { EventEmitter } from 'events';
+import { LAB_DEFAULT, dress, type BubbleLook } from '../shared/bubbleLab';
+import type { Socket } from 'dgram';
 import log from 'electron-log';
 import type { OscSettings, OscTelemetry, AudioStatus } from '../shared/types';
 import type { FontStyle } from '../shared/fontTransformer';
 import {
+  chatboxRoom,
   clampChatbox,
   clampUnits,
   pillChatbox,
@@ -37,6 +40,8 @@ interface ChatboxMessage {
  */
 /** Longest a chatbox send is waited for. */
 const SEND_TIMEOUT_MS = 3000;
+/** This long only port 9001 gets messages: our own port isn't in use anymore. */
+const OWN_QUIET_MS = 3000;
 
 export class OscManager extends EventEmitter {
   private client: Client | null = null;
@@ -59,6 +64,14 @@ export class OscManager extends EventEmitter {
   private listening = false;
   private listenError = '';
 
+  /** Our own port, which VRChat learns through OSCQuery (oscQuery.ts). */
+  private ownServer: Server | null = null;
+  private ownPort = 0;
+  /** VRChat sends to our own port, so what port 9001 gets is a copy. */
+  private ownWorks = false;
+  /** Since when only port 9001 has been getting messages. */
+  private onlySharedSince = 0;
+
   private audio: AudioStatus = { muted: false, deafened: false, changedAt: 0, mutedAt: 0 };
 
   /** Global pause flag. When true, sendChatbox is a silent no-op so the
@@ -80,6 +93,11 @@ export class OscManager extends EventEmitter {
 
   /** Slim bar instead of the full bubble, applied to every send. null = off. */
   private pill: PillWay | null = null;
+
+  /** Bubble Lab: line-up, styles and frame. */
+  private look: BubbleLook = LAB_DEFAULT;
+  /** Counts the messages, so a moving frame moves. */
+  private step = 0;
 
   /** When true, /chatbox/input is suppressed entirely so another OSC tool
    *  (Magic Chatbox, etc.) can own the in-VRChat chatbox. Set persistently
@@ -104,6 +122,9 @@ export class OscManager extends EventEmitter {
     const changed = way !== this.pill;
     this.pill = way;
     return changed;
+  }
+  setLook(look: BubbleLook): void {
+    this.look = look;
   }
   setExternalChatbox(v: boolean): void {
     if (this.externalChatbox !== v) {
@@ -138,6 +159,8 @@ export class OscManager extends EventEmitter {
     lastInboundAt: number;
     totalSent: number;
     totalRecv: number;
+    ownPort: number;
+    ownWorks: boolean;
   } {
     return {
       target: `${this.ip}:${this.port}`,
@@ -148,6 +171,8 @@ export class OscManager extends EventEmitter {
       lastInboundAt: this.lastInboundAt,
       totalSent: this.totalSent,
       totalRecv: this.totalRecv,
+      ownPort: this.ownPort,
+      ownWorks: this.ownWorks,
     };
   }
 
@@ -191,21 +216,81 @@ export class OscManager extends EventEmitter {
         this.listenError = e.message;
         log.warn(`[osc] listener on port ${this.listenPort} failed:`, e.message);
       });
-      this.server.on('message', (msg: unknown[]) => {
-        // msg = [address, ...args]
-        const address = String(msg[0] ?? '');
-        const args = msg.slice(1);
-        this.lastInboundAt = Date.now();
-        this.recv++;
-        this.totalRecv++;
-        // OSC type-tag + value bytes (estimate): address bytes + ~8 byte arg.
-        this.bytesIn += Buffer.byteLength(address, 'utf8') + 8;
-        this.handleInbound(address, args);
-      });
+      this.readFrom(this.server, false);
     } catch (e) {
       // Port likely in use; surface but don't crash.
       this.emit('error', e);
     }
+  }
+
+  /** Listen on a free port of our own, on this PC only. Says which one. */
+  openOwnPort(): Promise<number> {
+    this.closeOwnPort();
+    return new Promise((resolve, reject) => {
+      const server = new Server(0, '127.0.0.1');
+      this.ownServer = server;
+      const sock = (server as unknown as { _sock: Socket })._sock;
+      sock.on('error', reject);
+      server.on('listening', () => {
+        this.ownPort = sock.address().port;
+        resolve(this.ownPort);
+      });
+      this.readFrom(server, true);
+    });
+  }
+
+  closeOwnPort(): void {
+    try {
+      this.ownServer?.close();
+    } catch {
+      /* ignore */
+    }
+    this.ownServer = null;
+    this.ownPort = 0;
+    this.ownWorks = false;
+    this.onlySharedSince = 0;
+  }
+
+  private readFrom(server: Server, own: boolean): void {
+    // Not an OSC packet: some other program tried this port.
+    server.on('error', (e: Error) => log.debug('[osc] unreadable packet:', e.message));
+    const read = (msg: unknown[]) => {
+      if (this.isCopy(own)) return;
+      // msg = [address, ...args]
+      const address = String(msg[0] ?? '');
+      const args = msg.slice(1);
+      this.lastInboundAt = Date.now();
+      this.recv++;
+      this.totalRecv++;
+      // OSC type-tag + value bytes (estimate): address bytes + ~8 byte arg.
+      this.bytesIn += Buffer.byteLength(address, 'utf8') + 8;
+      this.handleInbound(address, args);
+    };
+    server.on('message', read);
+    const unpack = (b: { elements: unknown[] }) => {
+      for (const e of b.elements) {
+        if (Array.isArray(e)) read(e);
+        else if (e) unpack(e as { elements: unknown[] });
+      }
+    };
+    server.on('bundle', unpack);
+  }
+
+  /** VRChat sends everything to our own port and to port 9001, so without this
+   *  each message would count twice. If our own port goes quiet while 9001
+   *  doesn't, listen to 9001 again. */
+  private isCopy(own: boolean): boolean {
+    if (own) {
+      this.ownWorks = true;
+      this.onlySharedSince = 0;
+      return false;
+    }
+    if (!this.ownWorks) return false;
+    const now = performance.now();
+    if (!this.onlySharedSince) this.onlySharedSince = now;
+    if (now - this.onlySharedSince < OWN_QUIET_MS) return true;
+    this.ownWorks = false;
+    return false;
   }
 
   private handleInbound(address: string, args: unknown[]): void {
@@ -260,6 +345,7 @@ export class OscManager extends EventEmitter {
 
   /** VRChat closed: what it last reported no longer applies. */
   resetAudio(): void {
+    this.ownWorks = false; // the next one has to find us first
     this.audio = { muted: false, deafened: false, changedAt: 0, mutedAt: 0, heard: false };
     this.emit('audio', { ...this.audio });
   }
@@ -294,7 +380,15 @@ export class OscManager extends EventEmitter {
     if (this.externalChatbox) {
       return Promise.resolve();
     }
-    const styled = styleChatbox(text, { font: this.chatboxFont, markdown: this.chatboxMarkdown });
+    let styled = styleChatbox(text, {
+      font: this.chatboxFont,
+      markdown: this.chatboxMarkdown,
+      caps: this.look.caps,
+    });
+    // Not for VRChat's keyboard: there the words are still being edited.
+    if (sendImmediately) {
+      styled = dress(styled, this.look, chatboxRoom(this.pill), this.step++).text;
+    }
     const msg = this.pill ? pillChatbox(styled, this.pill) : clampChatbox(styled);
     return this.limitChatbox({ msg, sendImmediately, playSound });
   }
@@ -455,5 +549,6 @@ export class OscManager extends EventEmitter {
     this.dropHeld();
     this.closeClient();
     this.closeServer();
+    this.closeOwnPort();
   }
 }

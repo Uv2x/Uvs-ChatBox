@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { UpdateStatus } from '../shared/types';
 
+/** What the button does once the update is downloaded. */
+export const installLabel = (u: UpdateStatus): string =>
+  u.quietFailed ? 'Open the installer' : 'Restart to update';
+
 /** App-wide update bar. The main process checks GitHub Releases in the
  *  background and pushes UPDATE_STATUS; this shows Download → progress →
  *  "Restart to update". Nothing downloads until the user clicks. */
@@ -28,14 +32,17 @@ export function UpdateBanner() {
       {u.downloaded ? (
         <>
           <span>
-            ✓ Update <b>v{u.latestVersion}</b> is ready.
+            ✓ Update <b>v{u.latestVersion}</b> is ready.{' '}
+            {u.quietFailed
+              ? 'This time you click through the setup.'
+              : 'The app closes for a moment and opens again by itself.'}
           </span>
           <span className="grow" />
           <button className="btn primary tiny" onClick={() => void window.chatbox.installUpdate()}>
-            Restart to update
+            {installLabel(u)}
           </button>
           <button className="btn ghost tiny" onClick={() => setHiddenFor(u.latestVersion ?? '')}>
-            On next quit
+            {u.quietFailed ? 'Later' : 'On next quit'}
           </button>
         </>
       ) : u.downloading ? (
@@ -49,7 +56,16 @@ export function UpdateBanner() {
       ) : (
         <>
           <span>
-            ⬆ Update <b>v{u.latestVersion}</b> is available (you have v{u.currentVersion}).
+            {u.quietFailed ? (
+              <>
+                ⚠ The last update didn&apos;t go through, you still have v{u.currentVersion}. Get{' '}
+                <b>v{u.latestVersion}</b> with the normal installer.
+              </>
+            ) : (
+              <>
+                ⬆ Update <b>v{u.latestVersion}</b> is available (you have v{u.currentVersion}).
+              </>
+            )}
             {u.error && ` The download failed: ${u.error}.`}
           </span>
           <span className="grow" />

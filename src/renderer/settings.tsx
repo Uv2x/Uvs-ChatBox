@@ -9,10 +9,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { themeById } from './themes';
+import { installLabel } from './updateBanner';
 import type { AppSettings, ModuleId, UiModes, UpdateStatus } from '../shared/types';
-import type { PillWay } from '../shared/chatboxText';
 import { NumberField } from './fields';
-import { sendProblem } from './sendResult';
 import { useKept } from './kept';
 import { orderedFeatures } from './featureList';
 import { FeatureIcon } from './icons';
@@ -145,12 +144,12 @@ export function SettingsPanel(props: {
   onShowTour?: () => void;
   /** Optional — reopens the "What's new" window. */
   onShowWhatsNew?: () => void;
+  onOpenBubbleLab?: () => void;
 }) {
-  const { settings, onPersist, flash, onShowTour, onShowWhatsNew } = props;
+  const { settings, onPersist, flash, onShowTour, onShowWhatsNew, onOpenBubbleLab } = props;
   const [update, setUpdate] = useKept<UpdateStatus | null>('update-check', null);
   const [group, setGroup] = useKept<SettingsGroup>('settings-group', 'general');
   const [imports, setImports] = useState(0);
-  const pill = settings.pill ?? { enabled: false, way: 'a' as const };
   // Whether app.setLoginItemSettings says the app is registered to launch
   // at Windows login. We read this once on mount so the toggle reflects
   // reality (the setting isn't stored in settings.json — it's a system
@@ -297,7 +296,7 @@ export function SettingsPanel(props: {
       className={`btn primary ${lux ? '' : 'tiny'}`}
       onClick={() => void window.chatbox.installUpdate()}
     >
-      Restart to update
+      {installLabel(update)}
     </button>
   ) : (
     <>
@@ -569,74 +568,16 @@ export function SettingsPanel(props: {
             </>
           )}
 
-          {/* Chatbox font — minimal Unicode style picker. ASCII letters get
-          mapped to small-caps or fullwidth codepoints before send. */}
-          <h3 className="ctl-h">Chatbox Font</h3>
+          <h3 className="ctl-h">Text Style</h3>
           <p className="set-hint">
-            Optional Unicode style applied to every outgoing chatbox line. Pick <b>Plain</b> to
-            disable. ASCII-only — emoji and punctuation pass through unchanged.
+            The font, text effects and Pill chatbox are in the Bubble Lab now, with outfits, frames
+            and more.
           </p>
-          <div className="row mt">
-            <label className="interval" style={{ flex: 1 }}>
-              Style
-              <select
-                className="mini-input mono"
-                value={settings.chatboxFont ?? 'plain'}
-                onChange={(e) => onPersist({ ...settings, chatboxFont: e.target.value })}
-                style={{ width: 220 }}
-              >
-                <option value="plain">Plain (no transform)</option>
-                <option value="small-caps">sᴍᴀʟʟ ᴄᴀᴘs</option>
-                <option value="fullwidth">Fullwidth (ｗｉｄｅ)</option>
-              </select>
-            </label>
+          <div className="row" style={{ marginBottom: 12 }}>
+            <button className="btn ghost" onClick={() => onOpenBubbleLab?.()}>
+              Open the Bubble Lab
+            </button>
           </div>
-          <Toggle
-            label="Text effects (*bold* _italic_ ~strike~)"
-            hint="Markdown-style markers become bold/italic/struck Unicode glyphs in the chatbox"
-            checked={!!settings.chatboxMarkdown}
-            onChange={(v) => onPersist({ ...settings, chatboxMarkdown: v })}
-          />
-
-          <h3 className="ctl-h">Pill chatbox</h3>
-          <p className="set-hint">
-            A slimmer bubble in VRChat. With one line of text it's almost half as tall; with more
-            lines it only gets about one line shorter. It's a trick, so a VRChat update could stop
-            it. If you see the normal bubble, try another way.
-          </p>
-          <Toggle
-            label="Pill chatbox"
-            hint="Uses 3 characters and 1 line of VRChat's limit"
-            checked={pill.enabled}
-            onChange={(enabled) => onPersist({ ...settings, pill: { ...pill, enabled } })}
-          />
-          {pill.enabled && (
-            <div className="row mt">
-              <label className="interval">
-                Way
-                <select
-                  className="mini-input"
-                  value={pill.way}
-                  onChange={(e) =>
-                    onPersist({ ...settings, pill: { ...pill, way: e.target.value as PillWay } })
-                  }
-                >
-                  <option value="a">1</option>
-                  <option value="b">2</option>
-                  <option value="c">3</option>
-                </select>
-              </label>
-              <button
-                className="btn ghost"
-                onClick={async () => {
-                  const r = await window.chatbox.pillTest().catch(() => null);
-                  flash(r ? sendProblem(r) || 'Test sent. Look in VRChat.' : "Couldn't send it");
-                }}
-              >
-                Send a test to VRChat
-              </button>
-            </div>
-          )}
 
           {/* Auto-translate outgoing chatbox text. */}
           <h3 className="ctl-h">Auto-translate</h3>

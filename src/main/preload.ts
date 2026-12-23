@@ -11,6 +11,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC } from '../shared/types';
 import type { ClubState } from '../shared/clubs';
+import type { GameId, GamePlayed, GameResult } from '../shared/games';
 import type { HotkeyProblem } from '../shared/hotkeys';
 import type {
   SendResult,
@@ -58,6 +59,7 @@ const api = {
   setTyping: (typing: boolean): Promise<boolean> => ipcRenderer.invoke(IPC.SET_TYPING, typing),
   clearChatbox: (): Promise<boolean> => ipcRenderer.invoke(IPC.CLEAR_CHATBOX),
   pillTest: (): Promise<SendResult> => ipcRenderer.invoke(IPC.PILL_TEST),
+  lookTest: (): Promise<SendResult> => ipcRenderer.invoke(IPC.LOOK_TEST),
   startLive: (): Promise<boolean> => ipcRenderer.invoke(IPC.START_LIVE),
   stopLive: (): Promise<boolean> => ipcRenderer.invoke(IPC.STOP_LIVE),
   /** When live updates started (ms), null while they're off. */
@@ -102,6 +104,9 @@ const api = {
     ipcRenderer.invoke(IPC.NET_PING, { ip }),
   vrNotifyTest: (): Promise<{ ok: boolean; error?: string; debug?: string }> =>
     ipcRenderer.invoke(IPC.VR_NOTIFY_TEST),
+  waterTest: (): Promise<{ ok: boolean; error?: string; debug?: string }> =>
+    ipcRenderer.invoke(IPC.WATER_TEST),
+  toastPreview: (): Promise<string> => ipcRenderer.invoke(IPC.VR_TOAST_PREVIEW),
   vrOverlayStatus: (): Promise<{ ready: boolean; starting: boolean; problem: string }> =>
     ipcRenderer.invoke(IPC.VR_OVERLAY_STATUS),
   getLyricsStatus: (): Promise<{ available: boolean; error: string; retryInSec: number }> =>
@@ -230,6 +235,10 @@ const api = {
   holdHotkeys: (hold: boolean): Promise<void> => ipcRenderer.invoke(IPC.HOTKEY_HOLD, hold),
   getClubState: (): Promise<ClubState> => ipcRenderer.invoke(IPC.CLUB_STATE),
   onClubState: (cb: (s: ClubState) => void) => sub<ClubState>(IPC.CLUB_STATE, cb),
+  playGame: (game: GameId, question = ''): Promise<GameResult> =>
+    ipcRenderer.invoke(IPC.GAME_PLAY, { game, question }),
+  getLastGame: (): Promise<GamePlayed | null> => ipcRenderer.invoke(IPC.GAME_LAST),
+  onGamePlayed: (cb: (g: GamePlayed) => void) => sub<GamePlayed>(IPC.GAME_LAST, cb),
 
   // ---- VRChat output-log snapshot ----
   getVrchatLog: (): Promise<{

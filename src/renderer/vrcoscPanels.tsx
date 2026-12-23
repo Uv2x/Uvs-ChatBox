@@ -11,6 +11,7 @@ import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayou
 import { NumberField } from './fields';
 import { HotkeyField, useHotkeyProblems } from './hotkeyField';
 import { HOTKEYS } from '../shared/hotkeys';
+import { GAMES, type GameId } from '../shared/games';
 
 type Persist = (next: AppSettings) => void;
 
@@ -271,6 +272,7 @@ const ACTION_LABELS: Partial<Record<Action['kind'], string>> = {
   switchProfile: 'Switch profile',
   setPaused: 'Pause or resume',
   stopDictation: 'Stop dictating',
+  playGame: 'Play a game',
   setParameter: 'Set avatar parameter',
   delay: 'Wait',
 };
@@ -288,6 +290,8 @@ function newAction(kind: Action['kind'], s: AppSettings): Action {
       return { kind, ms: 1000 };
     case 'setPaused':
       return { kind, paused: true };
+    case 'playGame':
+      return { kind, game: 'dice' };
     case 'clearChatbox':
     case 'stopDictation':
       return { kind };
@@ -457,6 +461,22 @@ function ActionFields(props: {
       >
         <option value="1">Pause everything</option>
         <option value="0">Resume</option>
+      </select>
+    );
+  }
+  if (a.kind === 'playGame') {
+    return (
+      <select
+        className="grow"
+        aria-label="Game"
+        value={a.game}
+        onChange={(e) => onChange({ ...a, game: e.target.value as GameId })}
+      >
+        {GAMES.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.icon} {g.label}
+          </option>
+        ))}
       </select>
     );
   }

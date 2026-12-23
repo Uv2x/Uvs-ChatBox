@@ -5,6 +5,9 @@ import log from 'electron-log';
 import type { AppSettings } from '../shared/types';
 import { opened, sealText, sealed, windowsVault, type Vault } from './secretKey';
 import { CLUB_DEFAULT } from '../shared/clubs';
+import { GAMES_DEFAULT, gamesConfig } from '../shared/games';
+import { LAB_DEFAULT, labConfig } from '../shared/bubbleLab';
+import { WATER_DEFAULT, waterConfig } from '../shared/water';
 
 const DEFAULTS: AppSettings = {
   osc: {
@@ -90,6 +93,9 @@ const DEFAULTS: AppSettings = {
 
   hotkeys: {},
   clubQuiet: CLUB_DEFAULT,
+  games: GAMES_DEFAULT,
+  bubbleLook: LAB_DEFAULT,
+  water: WATER_DEFAULT,
 
   chatboxClips: {
     enabled: false,
@@ -334,6 +340,7 @@ const DEFAULTS: AppSettings = {
   // chatbox display. Avatar parameters, status, AI, monitoring all keep
   // working. Default false.
   externalChatbox: false,
+  oscQuery: true,
   // Pinning manual sends: ON by default per user request. Every text the
   // user types into the manual textarea + sends is also injected as a
   // prepended chatbox line on each live tick, so it doesn't disappear
@@ -888,6 +895,12 @@ export class SettingsStore {
         ...(over.micMusic || {}),
       },
       clubQuiet: { ...CLUB_DEFAULT, ...(over.clubQuiet || {}) },
+      games: gamesConfig(over.games),
+      water: waterConfig(over.water),
+      bubbleLook: labConfig(
+        // It had another name in the first test build.
+        over.bubbleLook ?? (over as { textStudio?: AppSettings['bubbleLook'] }).textStudio,
+      ),
       sessionRecap: {
         ...(base.sessionRecap ?? { enabled: false, notify: true }),
         ...(over.sessionRecap || {}),

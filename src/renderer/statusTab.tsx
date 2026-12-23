@@ -11,6 +11,7 @@ import { ScheduledStatusPanel } from './vrcoscPanels2';
 import { Check } from './featureLayout';
 import { NumberField } from './fields';
 import { sendProblem } from './sendResult';
+import { pagesFor, turnMs } from '../shared/pages';
 
 export function StatusTab(props: {
   settings: AppSettings;
@@ -387,7 +388,12 @@ function NowCycling(props: {
   const [turn, setTurn] = useState({ since: pinSince, gone: Date.now() - pinSince });
   if (turn.since !== pinSince) setTurn({ since: pinSince, gone: Date.now() - pinSince });
   const n = items.length;
-  const found = live && preview ? items.findIndex((p) => p.text && preview.includes(p.text)) : -1;
+  // A long one is on show one page at a time, and stays until all were shown.
+  const pages = (p: PinnedItem) => pagesFor(p.text, settings);
+  const found =
+    live && preview
+      ? items.findIndex((p) => p.text && pages(p).some((t) => preview.includes(t)))
+      : -1;
   const idx = Math.max(0, found);
   const item = items[idx];
   let icon = '';
@@ -408,7 +414,7 @@ function NowCycling(props: {
           ? `Now cycling · ${idx + 1} of ${n}`
           : 'Now showing';
   const running = live && rotate && n > 1;
-  const sec = Math.max(2, settings.pinRotateSec ?? 5);
+  const sec = turnMs(item ? pages(item) : [], settings.pinRotateSec ?? 5) / 1000;
   return (
     <section className="feat st-card st-now">
       <div className="st-now-main">

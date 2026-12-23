@@ -5,7 +5,9 @@ Uv's Chat Box updates itself from **GitHub Releases** on
 
 Every installed copy checks 20 seconds after launch and then every 4 hours.
 When a newer release exists, a banner offers **Download → Restart to update**.
-If you skip the restart, the update installs the next time you quit.
+The install has no window; the app closes and opens again by itself. If you skip
+the restart, the update installs the next time you quit. If a quiet install
+fails, the next start says so and offers the normal installer.
 
 ## How it works
 

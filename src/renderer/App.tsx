@@ -60,6 +60,11 @@ import { PingPanel } from './pingPanel';
 import { NetworkPanel } from './networkPanel';
 import { WorldPanel } from './worldPanel';
 import { ClubNotice, ClubPanel } from './clubPanel';
+import { GamesPanel } from './gamesPanel';
+import { BubbleText } from './bubbleText';
+import { ChatboxMeter } from './chatboxMeter';
+import { BubbleLabPanel } from './bubbleLabPanel';
+import { MESSAGE_MAX_LEN, pagesFor } from '../shared/pages';
 import { useMicMix, useMotionSounds } from './motionSounds';
 import { useMicMusic } from './micMusic';
 import { NavIcon, FeatureIcon } from './icons';
@@ -753,12 +758,11 @@ export function App() {
     markdown: settings.chatboxMarkdown,
   }).length;
   const room = chatboxRoom(pillWay(settings.pill));
-  const sendWarning =
-    charCount > room.units
-      ? `⚠ over ${room.units} — the end will be cut off`
-      : countLines(manualText) > room.lines
-        ? `⚠ only the first ${room.lines} lines will show`
-        : '';
+  const tooLong = charCount > room.units || countLines(manualText) > room.lines;
+  // VRChat's own keyboard takes one message, so there it can't be split.
+  const sendWarning = !tooLong || settings.osc.sendImmediately ? '' : '⚠ the end will be cut off';
+  const sendPages = tooLong && !sendWarning ? pagesFor(manualText.trim(), settings) : [];
+  const pagesNote = sendPages.length > 1 ? `Goes out as ${sendPages.length} pages` : '';
 
   // Maison has its own Control layout (watch-dial hero, cards, right column).
   const maison = settings.appearance.theme === 'maison';
@@ -1045,7 +1049,7 @@ export function App() {
                     ref={msgRef}
                     className="msg-input"
                     value={manualText}
-                    maxLength={room.units}
+                    maxLength={MESSAGE_MAX_LEN}
                     placeholder="Type a message to send to your VRChat chatbox…"
                     onChange={(e) => onManualChange(e.target.value)}
                     onKeyDown={(e) => {
@@ -1122,6 +1126,7 @@ export function App() {
                     <div className="send-preview">
                       <span className="sp-label">WILL SEND →</span>
                       <span className="sp-text">{manualText}</span>
+                      {pagesNote && <span className="sp-pages">{pagesNote}</span>}
                       {sendWarning && <span className="sp-warn">{sendWarning}</span>}
                     </div>
                   )}
@@ -1140,9 +1145,7 @@ export function App() {
                     )}
                     {preview ? (
                       <div className="preview-bubble">
-                        {preview.split('\n').map((l, i) => (
-                          <div key={i}>{l}</div>
-                        ))}
+                        <BubbleText text={preview} settings={settings} />
                       </div>
                     ) : (
                       <span className="muted">
@@ -1150,6 +1153,7 @@ export function App() {
                       </span>
                     )}
                   </div>
+                  <ChatboxMeter text={preview} settings={settings} />
                 </div>
                 {minimal && (
                   <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
@@ -1204,7 +1208,11 @@ export function App() {
                           className="pz-bubble ghosted"
                           title="What Send will put in the chatbox"
                         >
-                          {manualText}
+                          {settings.osc.sendImmediately ? (
+                            <BubbleText text={sendPages[0] ?? manualText} settings={settings} />
+                          ) : (
+                            manualText
+                          )}
                         </div>
                       </>
                     ) : !live && lastSent ? (
@@ -1214,9 +1222,7 @@ export function App() {
                     ) : preview ? (
                       <div className="pz-float">
                         <div className="pz-bubble">
-                          {preview.split('\n').map((l, i) => (
-                            <div key={i}>{l}</div>
-                          ))}
+                          <BubbleText text={preview} settings={settings} />
                         </div>
                       </div>
                     ) : (
@@ -1233,7 +1239,7 @@ export function App() {
                     rows={1}
                     aria-label="Manual message"
                     value={manualText}
-                    maxLength={room.units}
+                    maxLength={MESSAGE_MAX_LEN}
                     placeholder="Say something above your head…"
                     onChange={(e) => onManualChange(e.target.value)}
                     onKeyDown={(e) => {
@@ -1257,6 +1263,15 @@ export function App() {
                     <ArrowRight size={18} strokeWidth={1.75} aria-hidden />
                   </button>
                 </div>
+                {manualText.trim() ? (
+                  (pagesNote || sendWarning) && (
+                    <p className={`pz-pages ${sendWarning ? 'over' : ''}`}>
+                      {sendWarning || pagesNote}
+                    </p>
+                  )
+                ) : (
+                  <ChatboxMeter text={preview} settings={settings} />
+                )}
                 {sttError && (
                   <p className={`pz-stt ${sttState === 'error' ? 'err' : ''}`}>
                     🎙️ {sttError}
@@ -1291,7 +1306,7 @@ export function App() {
                   ref={msgRef}
                   className="msg-input"
                   value={manualText}
-                  maxLength={room.units}
+                  maxLength={MESSAGE_MAX_LEN}
                   placeholder="Type a message to send to your VRChat chatbox…"
                   onChange={(e) => onManualChange(e.target.value)}
                   onKeyDown={(e) => {
@@ -1368,6 +1383,7 @@ export function App() {
                   <div className="send-preview">
                     <span className="sp-label">WILL SEND →</span>
                     <span className="sp-text">{manualText}</span>
+                    {pagesNote && <span className="sp-pages">{pagesNote}</span>}
                     {sendWarning && <span className="sp-warn">{sendWarning}</span>}
                   </div>
                 )}
@@ -1385,9 +1401,7 @@ export function App() {
                   )}
                   {preview ? (
                     <div className="preview-bubble">
-                      {preview.split('\n').map((l, i) => (
-                        <div key={i}>{l}</div>
-                      ))}
+                      <BubbleText text={preview} settings={settings} />
                     </div>
                   ) : (
                     <span className="muted">
@@ -1395,6 +1409,7 @@ export function App() {
                     </span>
                   )}
                 </div>
+                <ChatboxMeter text={preview} settings={settings} />
 
                 <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
                   {live ? <Square size={14} aria-hidden /> : <Play size={14} aria-hidden />}
@@ -1895,6 +1910,19 @@ export function App() {
                       <ClubPanel settings={settings} onPersist={persist} />
                     )}
 
+                    {featureModule === 'lab' && (
+                      <BubbleLabPanel
+                        settings={settings}
+                        preview={live ? preview : ''}
+                        onPersist={persist}
+                        flash={flash}
+                      />
+                    )}
+
+                    {featureModule === 'games' && (
+                      <GamesPanel settings={settings} onPersist={persist} flash={flash} />
+                    )}
+
                     {/* AI Personality Mode — preset identity packs */}
                     {featureModule === 'persona' && (
                       <PersonaPanel settings={settings} onPersist={persist} flash={flash} />
@@ -2019,6 +2047,16 @@ export function App() {
                     />
                     Play VRChat&apos;s sound when I send something
                   </label>
+                  {!isRemoteHostRenderer(settings.osc.ip) && (
+                    <label className="chk">
+                      <input
+                        type="checkbox"
+                        checked={settings.oscQuery !== false}
+                        onChange={(e) => persist({ ...settings, oscQuery: e.target.checked })}
+                      />
+                      Let VRChat find this app by itself (keeps working next to other OSC apps)
+                    </label>
+                  )}
                 </div>
                 <div className="row">
                   <button
@@ -2115,6 +2153,10 @@ export function App() {
                 flash={flash}
                 onShowTour={() => setOnboardingOpen(true)}
                 onShowWhatsNew={() => setWhatsNewOpen(recentChanges(appVersion))}
+                onOpenBubbleLab={() => {
+                  setFeatureModule('lab');
+                  setTab('features');
+                }}
               />
             )}
           </section>

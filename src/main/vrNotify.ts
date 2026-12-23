@@ -1,6 +1,8 @@
 // SteamVR in-headset notifications (toasts).
 //
-// Pushes a text toast into the headset via OpenVR's IVRNotifications. ONLY
+// Two ways: our own card (a picture on an overlay in front of the player, see
+// shared/toastCard.ts), or SteamVR's plain text toast via IVRNotifications,
+// which also steps in when the card can't be shown. ONLY
 // works while SteamVR is running (PCVR — Link / Air Link / Virtual Desktop).
 // A standalone Quest exposes nothing to the PC.
 //
@@ -25,6 +27,9 @@
 // first methods of their interfaces):
 //   IVROverlay:       1 = CreateOverlay  (0 = FindOverlay, 2 = DestroyOverlay)
 //   IVRNotifications: 0 = CreateNotification  (1 = RemoveNotification)
+// The card needs more of IVROverlay, and those numbers do move between
+// versions: they are for IVROverlay_028 only (native/openvr_api.cs, checked by
+// tests/toast.test.js). SteamVR keeps offering old versions.
 //
 // Text is marshalled as UTF-8 by hand (OpenVR takes const char* = UTF-8) so
 // emoji in status/notification text survive.
@@ -33,9 +38,20 @@ import { execFile } from 'child_process';
 import log from 'electron-log';
 import { PsJsonHelper } from './psHelper';
 import { findRuntimeDir } from './vrActivity';
+import {
+  TOAST_AWAY,
+  toastLook,
+  toastPlain,
+  toastSpot,
+  type Toast,
+  type ToastLook,
+} from '../shared/toastCard';
 
-const CS_SOURCE = String.raw`
+export const CS_SOURCE = String.raw`
 using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
 using System.Text;
 using System.Threading;
 using System.Runtime.InteropServices;
@@ -61,6 +77,82 @@ public static class UvVrNotify {
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
   delegate uint CreateNotifFn(ulong overlay, ulong userValue, uint type, IntPtr text,
                               uint style, IntPtr image, out uint id);
+
+  // ---- our own card (IVROverlay_028) ----
+  [StructLayout(LayoutKind.Sequential)]
+  public struct Mat34 { public float m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11; }
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int HandleFn(ulong overlay);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FloatFn(ulong overlay, float v);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int UintFn(ulong overlay, uint v);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+  delegate int PlaceFn(ulong overlay, uint device, ref Mat34 m);
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+  delegate int RawFn(ulong overlay, IntPtr rgba, uint w, uint h, uint bytesPerPixel);
+  const int DESTROY = 3, ALPHA = 16, SORT = 20, WIDTH = 22, PLACE = 35, SHOW = 43, RAW = 62;
+
+  static T Fn<T>(IntPtr table, int slot) where T : class {
+    return (T)(object)Marshal.GetDelegateForFunctionPointer(Slot(table, slot), typeof(T));
+  }
+
+  // PNG -> the RGBA bytes SteamVR takes.
+  public static byte[] Rgba(byte[] png, out int w, out int h) {
+    using (var ms = new MemoryStream(png))
+    using (var bmp = new Bitmap(ms)) {
+      w = bmp.Width; h = bmp.Height;
+      var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+      byte[] px = new byte[w * h * 4];
+      Marshal.Copy(d.Scan0, px, 0, px.Length);
+      bmp.UnlockBits(d);
+      for (int i = 0; i < px.Length; i += 4) { byte b = px[i]; px[i] = px[i + 2]; px[i + 2] = b; }
+      return px;
+    }
+  }
+
+  // In front of the eyes, moved up or down, and tilted to face them.
+  static Mat34 Spot(float up, float away) {
+    double a = Math.Atan2(up, away);
+    float c = (float)Math.Cos(a), s = (float)Math.Sin(a);
+    return new Mat34 { m0 = 1, m5 = c, m6 = -s, m7 = up, m9 = s, m10 = c, m11 = -away };
+  }
+
+  // Shows the card for holdMs, with a short fade and slide. "" = it was shown.
+  public static string ShowCard(IntPtr t, string key, byte[] png, int holdMs, float width, float up, float away) {
+    int w, h;
+    byte[] px = Rgba(png, out w, out h);
+    ulong ov = 0;
+    uint e = Fn<CreateOverlayFn>(t, 1)(key, "Uv's Chat Box notification", out ov);
+    if (e != 0 || ov == 0) return "create " + e;
+    try {
+      var alpha = Fn<FloatFn>(t, ALPHA);
+      var place = Fn<PlaceFn>(t, PLACE);
+      var pin = GCHandle.Alloc(px, GCHandleType.Pinned);
+      int r;
+      try { r = Fn<RawFn>(t, RAW)(ov, pin.AddrOfPinnedObject(), (uint)w, (uint)h, 4); }
+      finally { pin.Free(); }
+      if (r != 0) return "picture " + r;
+      Fn<FloatFn>(t, WIDTH)(ov, width);
+      Fn<UintFn>(t, SORT)(ov, 50);
+      alpha(ov, 0f);
+      Mat34 m = Spot(up - 0.04f, away);
+      r = place(ov, 0, ref m); // 0 = the headset
+      if (r != 0) return "place " + r;
+      r = Fn<HandleFn>(t, SHOW)(ov);
+      if (r != 0) return "show " + r;
+      const int STEPS = 16;
+      for (int i = 1; i <= STEPS; i++) {
+        float k = 1f - (float)Math.Pow(1.0 - (double)i / STEPS, 3);
+        m = Spot(up - 0.04f * (1f - k), away);
+        place(ov, 0, ref m);
+        alpha(ov, k);
+        Thread.Sleep(16);
+      }
+      Thread.Sleep(holdMs);
+      for (int i = STEPS - 1; i >= 0; i--) { alpha(ov, (float)i / STEPS); Thread.Sleep(14); }
+      return "";
+    } finally {
+      Fn<HandleFn>(t, DESTROY)(ov);
+    }
+  }
 
   static bool loaded;
   static int seq;
@@ -96,17 +188,20 @@ public static class UvVrNotify {
     }
   }
 
-  // Request: runtimeDir <tab> holdMs <tab> base64(UTF-8 text).
+  static float F(string s) { return float.Parse(s, NumberStyles.Float, CultureInfo.InvariantCulture); }
+
+  // Request: runtimeDir <tab> holdMs <tab> base64(UTF-8 text), and for a card
+  // also <tab> base64(PNG) <tab> width <tab> up <tab> away, in meters.
   static string Handle(string line) {
     string[] p = line.Split('\t');
     if (p.Length < 3) return Fail("bad request");
     int hold;
     if (!int.TryParse(p[1], out hold)) hold = 6000;
     string text = Encoding.UTF8.GetString(Convert.FromBase64String(p[2]));
-    return Notify(p[0], text, hold);
+    return Notify(p[0], text, hold, p.Length >= 7 ? p : null);
   }
 
-  static string Notify(string runtimeDir, string text, int holdMs) {
+  static string Notify(string runtimeDir, string text, int holdMs, string[] card) {
     if (holdMs < 500) holdMs = 500;
     if (holdMs > 20000) holdMs = 20000;
     if (string.IsNullOrEmpty(runtimeDir)) return Fail("runtime dir missing");
@@ -134,6 +229,17 @@ public static class UvVrNotify {
 
     IntPtr textPtr = IntPtr.Zero;
     try {
+      string cardFail = "";
+      if (card != null) {
+        try {
+          int eC;
+          IntPtr ct = GetTable(new[] { "FnTable:IVROverlay_028" }, out eC);
+          cardFail = ct == IntPtr.Zero ? "no IVROverlay_028" : ShowCard(ct,
+            "uvs.chatbox.card." + System.Diagnostics.Process.GetCurrentProcess().Id + "." + (++seq),
+            Convert.FromBase64String(card[3]), holdMs, F(card[4]), F(card[5]), F(card[6]));
+        } catch (Exception ex) { cardFail = ex.Message; }
+        if (cardFail == "") return "{\"ok\":true,\"debug\":\"card\"}";
+      }
       int eO, eN;
       IntPtr ov = GetTable(new[] {
         "FnTable:IVROverlay_027","FnTable:IVROverlay_026","FnTable:IVROverlay_025",
@@ -169,7 +275,8 @@ public static class UvVrNotify {
       if (eNotify == 0) Thread.Sleep(holdMs);
 
       bool ok = eNotify == 0;
-      string dbg = "appType=" + usedType + " ovErr=" + eCreate + " notifErr=" + eNotify + " id=" + id;
+      string dbg = "appType=" + usedType + " ovErr=" + eCreate + " notifErr=" + eNotify + " id=" + id +
+        (cardFail == "" ? "" : " cardErr=" + cardFail);
       return "{\"ok\":" + (ok ? "true" : "false") +
              (ok ? "" : ",\"error\":\"CreateNotification err=" + eNotify + "\"") +
              ",\"debug\":\"" + J(dbg) + "\"}";
@@ -188,7 +295,7 @@ $ErrorActionPreference = 'Stop'
 try {
   Add-Type -TypeDefinition @'
 ${CS_SOURCE}
-'@ -Language CSharp -ReferencedAssemblies System.dll | Out-Null
+'@ -Language CSharp -ReferencedAssemblies System.dll,System.Drawing.dll | Out-Null
   [UvVrNotify]::Run()
 } catch {
   [Console]::Out.WriteLine('{"ok":false,"error":"ps: ' + ($_.Exception.Message -replace '["\\r\\n]',' ') + '"}')
@@ -242,9 +349,20 @@ export function steamVrRunning(): Promise<boolean> {
   return steamVrCheck;
 }
 
-/** One helper request line: runtime dir, hold, text as base64 UTF-8. */
-export function notifyRequest(runtimeDir: string, holdMs: number, text: string): string {
-  return [runtimeDir, String(holdMs), Buffer.from(text, 'utf8').toString('base64')].join('\t');
+/** One helper request line: runtime dir, hold, text as base64 UTF-8, and the
+ *  card with its place when there is one. */
+export function notifyRequest(
+  runtimeDir: string,
+  holdMs: number,
+  text: string,
+  card?: { png: Buffer; look: ToastLook },
+): string {
+  const parts = [runtimeDir, String(holdMs), Buffer.from(text, 'utf8').toString('base64')];
+  if (card) {
+    const { width, up } = toastSpot(card.look);
+    parts.push(card.png.toString('base64'), String(width), String(up), String(TOAST_AWAY));
+  }
+  return parts.join('\t');
 }
 
 // ---- Notifier --------------------------------------------------------------
@@ -264,6 +382,12 @@ export class VRNotifier {
   // Toasts are occasional: stop the idle helper rather than keep it all session.
   private static IDLE_MS = 10 * 60_000;
 
+  /** @param look the player's choice, @param draw makes the card's picture */
+  constructor(
+    private readonly look: () => ToastLook = () => toastLook({ style: 'plain' }),
+    private readonly draw: (toast: Toast) => Promise<Buffer | null> = () => Promise.resolve(null),
+  ) {}
+
   /** Push a toast into the headset. No-ops on non-Windows, when SteamVR
    *  isn't running (error STEAMVR_NOT_RUNNING — it is never launched), or
    *  if fired faster than MIN_INTERVAL_MS (error 'throttled').
@@ -272,14 +396,14 @@ export class VRNotifier {
    *  any toast on screen instead of being dropped or throttled — use it for
    *  anything that must not be lost (friend alerts, recaps, low battery). */
   async notify(
-    text: string,
+    toast: Toast,
     opts: { force?: boolean; holdMs?: number; queue?: boolean } = {},
   ): Promise<RawNotify> {
     if (process.platform !== 'win32') return { ok: false, error: 'Windows only' };
     if (opts.queue) {
       const run = this.chain.then(async () => {
         while (this.inflight) await this.inflight;
-        return this.send(text, opts.holdMs);
+        return this.send(toast, opts.holdMs);
       });
       this.chain = run.catch(() => undefined);
       return run;
@@ -288,7 +412,7 @@ export class VRNotifier {
     if (!opts.force && Date.now() - this.lastAt < VRNotifier.MIN_INTERVAL_MS) {
       return { ok: false, error: 'throttled' };
     }
-    return this.send(text, opts.holdMs);
+    return this.send(toast, opts.holdMs);
   }
 
   /** Stop the helper process (app quit). */
@@ -300,9 +424,9 @@ export class VRNotifier {
 
   /** Show one toast. `inflight` is set before anything is awaited so a
    *  second caller can't slip in while the SteamVR check runs. */
-  private send(text: string, holdMsIn: number | undefined): Promise<RawNotify> {
+  private send(toast: Toast, holdMsIn: number | undefined): Promise<RawNotify> {
     const holdMs = Math.max(1500, Math.min(20000, Math.round(holdMsIn ?? 6000)));
-    const run: Promise<RawNotify> = this.show(text, holdMs)
+    const run: Promise<RawNotify> = this.show(toast, holdMs)
       .catch((e: unknown): RawNotify => ({ ok: false, error: (e as Error)?.message ?? String(e) }))
       .then((res) => {
         // A skipped toast (SteamVR closed) didn't use SteamVR's queue.
@@ -319,15 +443,17 @@ export class VRNotifier {
     return run;
   }
 
-  private async show(text: string, holdMs: number): Promise<RawNotify> {
+  private async show(toast: Toast, holdMs: number): Promise<RawNotify> {
     if (!(await steamVrRunning())) return { ok: false, error: STEAMVR_NOT_RUNNING };
     const dir = await findRuntimeDir();
     if (!dir) return { ok: false, error: 'SteamVR (openvr_api.dll) not found' };
 
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
+    const look = this.look();
+    const png = look.style === 'card' ? await this.draw(toast) : null;
     const line = await this.helper.request(
-      notifyRequest(dir, holdMs, text),
+      notifyRequest(dir, holdMs, toastPlain(toast), png ? { png, look } : undefined),
       holdMs + VRNotifier.START_MS,
     );
     this.idleTimer = setTimeout(() => {

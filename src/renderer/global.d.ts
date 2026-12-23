@@ -1,4 +1,5 @@
 import type { ClubState } from '../shared/clubs';
+import type { GameId, GamePlayed, GameResult } from '../shared/games';
 import type { HotkeyProblem } from '../shared/hotkeys';
 import type {
   AppSettings,
@@ -38,6 +39,7 @@ export interface ChatboxApi {
   setTyping(typing: boolean): Promise<boolean>;
   clearChatbox(): Promise<boolean>;
   pillTest(): Promise<SendResult>;
+  lookTest(): Promise<SendResult>;
   startLive(): Promise<boolean>;
   stopLive(): Promise<boolean>;
   /** Is the chatbox being updated? It also starts and stops by itself. */
@@ -75,6 +77,8 @@ export interface ChatboxApi {
     ip: string,
   ): Promise<{ ok: boolean; reachable: boolean; ms: number | null; error?: string }>;
   vrNotifyTest(): Promise<{ ok: boolean; error?: string; debug?: string }>;
+  waterTest(): Promise<{ ok: boolean; error?: string; debug?: string }>;
+  toastPreview(): Promise<string>;
   vrOverlayStatus(): Promise<{ ready: boolean; starting: boolean; problem: string }>;
   getLyricsStatus(): Promise<{ available: boolean; error: string; retryInSec: number }>;
   systemCheck(): Promise<import('../shared/types').HealthCheck[]>;
@@ -152,6 +156,9 @@ export interface ChatboxApi {
   // Quiet in Clubs
   getClubState(): Promise<ClubState>;
   onClubState(cb: (s: ClubState) => void): () => void;
+  playGame(game: GameId, question?: string): Promise<GameResult>;
+  getLastGame(): Promise<GamePlayed | null>;
+  onGamePlayed(cb: (g: GamePlayed) => void): () => void;
 
   // VRChat output-log snapshot
   getVrchatLog(): Promise<{

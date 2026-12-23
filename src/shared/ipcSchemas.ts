@@ -4,6 +4,7 @@
 // about the *types* of fields the main process touches.
 
 import { z } from 'zod';
+import { GAMES, type GameId } from './games';
 
 export const SendTargetSchema = z.enum(['desktop', 'vr', 'both']);
 
@@ -35,6 +36,9 @@ export const AppSettingsSchema = z
   })
   .passthrough();
 
+export const GameSchema = z.enum(GAMES.map((g) => g.id) as [GameId, ...GameId[]]);
+export const PlayGameSchema = z.object({ game: GameSchema, question: z.string().max(1000) });
+
 // ---- Actions (must match the Action union in shared/core.ts) ----
 export const ActionSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -65,6 +69,7 @@ export const ActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('switchProfile'), profileId: z.string().min(1).max(128) }),
   z.object({ kind: z.literal('setPaused'), paused: z.boolean() }),
   z.object({ kind: z.literal('stopDictation') }),
+  z.object({ kind: z.literal('playGame'), game: GameSchema }),
   z.object({ kind: z.literal('delay'), ms: z.number().int().min(0).max(60_000) }),
 ]);
 

@@ -2,6 +2,10 @@
 
 import type { PillSettings } from './chatboxText';
 import type { ClubQuietConfig } from './clubs';
+import type { GamesConfig } from './games';
+import type { BubbleLook } from './bubbleLab';
+import type { WaterConfig } from './water';
+import type { ToastLook } from './toastCard';
 import type { HotkeyId } from './hotkeys';
 import type {
   QuickPhrase,
@@ -130,6 +134,9 @@ export interface AppSettings {
 
   /** Quiet in Clubs: no song line and no Music Through Mic at a DJ set. */
   clubQuiet?: ClubQuietConfig;
+  games?: GamesConfig;
+  bubbleLook?: BubbleLook;
+  water?: WaterConfig;
 
   /** The last VRMode VRChat reported (1 = VR, 0 = desktop) and when. Only main
    *  changes it. */
@@ -302,7 +309,7 @@ export interface AppSettings {
     lowBatteryPct: number;
     /** How long each toast stays visible, in seconds (2–20). */
     durationSec: number;
-  };
+  } & Partial<ToastLook>;
 
   /** Active AI Personality preset id (see shared/personas.ts).
    *  Drives quick-phrase pack hints, auto-responder template, status text
@@ -464,6 +471,9 @@ export interface AppSettings {
    *  rest of the app keep working — only the chatbox text channel is
    *  silenced. Persisted setting; survives restart. */
   externalChatbox?: boolean;
+  /** Announce the app with OSCQuery, so it gets VRChat's signals on its own
+   *  port, next to other OSC apps. */
+  oscQuery?: boolean;
 
   /** Anthropic / Claude AI integration. Off by default — user pastes an
    *  API key in Settings → AI to enable. Used by the ✨ line generator on
@@ -636,6 +646,8 @@ export const IPC = {
   SEND_MESSAGE: 'osc:send',
   SET_TYPING: 'osc:typing',
   CLEAR_CHATBOX: 'osc:clear',
+  /** Sends a few words, to see the look in VRChat. */
+  LOOK_TEST: 'osc:lookTest',
   PILL_TEST: 'osc:pillTest',
   START_LIVE: 'live:start',
   STOP_LIVE: 'live:stop',
@@ -689,6 +701,9 @@ export const IPC = {
   HOTKEY_HOLD: 'hotkeys:hold',
   // ---- Quiet in Clubs ----
   CLUB_STATE: 'club:state', // asked for, and pushed on change
+  // ---- Chatbox games ----
+  GAME_PLAY: 'game:play',
+  GAME_LAST: 'game:last', // asked for, and pushed when one is played
   // ---- Settings backups ----
   BACKUPS_LIST: 'backups:list',
   BACKUPS_RESTORE: 'backups:restore',
@@ -706,6 +721,8 @@ export const IPC = {
   NET_PING: 'net:ping',
   // ---- SteamVR in-headset notifications ----
   VR_NOTIFY_TEST: 'vr:notifyTest',
+  WATER_TEST: 'vr:waterTest',
+  VR_TOAST_PREVIEW: 'vr:toastPreview',
   VR_OVERLAY_STATUS: 'vr:overlayStatus',
   // ---- Quest battery over adb ----
   QUEST_BATTERY_RESCAN: 'quest:batteryRescan',

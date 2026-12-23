@@ -3,6 +3,8 @@
 // These types are shared between the main and renderer processes.
 // ============================================================================
 
+import type { GameId } from './games';
+
 /** A user status. Extensible — these are just the built-in defaults. */
 export type StatusId = string;
 
@@ -55,6 +57,8 @@ export type Action =
   /** Pause or resume everything the app sends. */
   | { kind: 'setPaused'; paused: boolean }
   | { kind: 'stopDictation' }
+  /** Play a chatbox game (dice, coin, ...) and show the result. */
+  | { kind: 'playGame'; game: GameId }
   | { kind: 'delay'; ms: number };
 
 export interface ActionResult {
@@ -236,4 +240,7 @@ export interface UpdateStatus {
   percent?: number;
   /** Update downloaded and ready — "Restart to update" installs it. */
   downloaded?: boolean;
+  /** The last update, without a window, didn't go through. The normal
+   *  installer is used for the next one. */
+  quietFailed?: boolean;
 }

@@ -5,6 +5,8 @@ import type { PinnedItem } from './core';
 export interface RotationOptions {
   /** How long each pin stays, in seconds (at least 2). */
   everySec: number;
+  /** How long this one stays, when that isn't the same for all (ms). */
+  turnMs?: (pin: PinnedItem) => number;
   shuffle: boolean;
 }
 
@@ -39,11 +41,13 @@ export class PinRotation {
   pick(items: PinnedItem[], opts: RotationOptions, now: number): PinnedItem | null {
     if (items.length === 0) return null;
     let i = items.findIndex((p) => p.key === this.key);
+    const shown = items[i];
+    const turn = (shown && opts.turnMs?.(shown)) ?? Math.max(2, opts.everySec) * 1000;
     if (i < 0) {
       // Unpinned: whatever took its place is next.
       i = this.index % items.length;
       this.since = now;
-    } else if (items.length > 1 && turnOver(this.since, Math.max(2, opts.everySec) * 1000, now)) {
+    } else if (items.length > 1 && turnOver(this.since, turn, now)) {
       // A random step of 1 to n-1 never lands on the same pin again.
       const step = opts.shuffle ? 1 + Math.floor(this.random() * (items.length - 1)) : 1;
       i = (i + step) % items.length;

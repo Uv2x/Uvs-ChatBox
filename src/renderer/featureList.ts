@@ -25,6 +25,8 @@ export const FEATURE_MODULES: ReadonlyArray<FeatureMeta> = [
   { id: 'persona', label: 'AI Personality', icon: '🎭' },
   { id: 'weather', label: 'Weather', icon: '🌤️' },
   { id: 'voice', label: 'Voice & Shortcuts', icon: '🗣️' },
+  { id: 'lab', label: 'Bubble Lab', icon: '🧪' },
+  { id: 'games', label: 'Chatbox Games', icon: '🎲' },
   { id: 'clips', label: 'ChatBox Clips', icon: '🎬' },
   { id: 'motion', label: 'Movement Sounds', icon: '👣' },
   { id: 'battery', label: 'Battery', icon: '🔋' },
