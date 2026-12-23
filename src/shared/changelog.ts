@@ -13,6 +13,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.18',
+    date: '2026-12-23',
+    changes: [
+      '🖋️ New: Bubble Lab. Dress up your chatbox with outfits, frames that can move or are made of your own emoji, heavy letters and as much glitch as you like, or press Surprise me. The font, text effects and Pill chatbox moved here from Settings.',
+      '📄 Long messages are shown in pages instead of being cut off, and under the preview you see how full your chatbox is.',
+      '🎲 New: Chatbox Games. Roll dice, flip a coin, ask the magic 8 ball, or play truth or dare with the people around you.',
+      '🔄 Updates after this one install by themselves: the app closes, updates and opens again. No more setup pages.',
+      '🔔 Notifications in your headset have a new look: a speech bubble with its own colour for each kind. Pick its place and size under VR Notifications.',
+      '💧 New: a water break. In SteamVR you get a reminder to drink every 30 minutes. Change the time or turn it off under VR Notifications.',
+      '🔌 VRChat now finds the app by itself, so mute, AFK and avatar signals should also arrive while another OSC app is open.',
+    ],
+  },
+  {
     version: '1.1.17',
     date: '2026-12-22',
     changes: [
