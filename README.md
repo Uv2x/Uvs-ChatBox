@@ -21,10 +21,18 @@ anything you type — kept fresh while you play.
 **Chatbox**
 - Type and send messages with a live preview and a 144-character counter
   (counted the way VRChat does, so an emoji uses 2).
+- 📄 **Long messages** are shown in pages instead of being cut off, and a meter
+  shows how full your chatbox is.
 - 27 ready-made statuses with emoji, pinned lines that rotate, Keep alive, and
   scheduled statuses (e.g. "Sleeping" at 23:00).
-- 💊 **Pill Chatbox**: a slimmer bubble in VRChat, almost half as tall with one
-  line of text. It's a trick, so a VRChat update could stop it.
+- 🖋️ **Bubble Lab**: dress up your text. Ready-made outfits, frames (some move,
+  or make one from your own emoji), fonts, bold, underlined or glitchy letters,
+  and a **Surprise me** button. Your look goes on every line and stays the same
+  when the song or your status changes.
+- 💊 **Pill chatbox** (in Bubble Lab): a slimmer bubble in VRChat, almost half as
+  tall with one line of text. It's a trick, so a VRChat update could stop it.
+- 🎲 **Chatbox Games**: roll dice, flip a coin, ask the magic 8 ball, or play
+  truth or dare, with your own truths and dares if you like.
 
 **Live lines** — each one can be turned on, reordered and reworded
 - **Now Playing** from any Windows music app, with a progress bar and live
@@ -61,15 +69,25 @@ Playing through your mic needs a [virtual cable](#playing-sound-through-your-mic
 - ChatBox Clips: lines that show only when a condition is true.
 - AI personality presets, and an optional ✨ line generator using your own
   Anthropic API key (stored encrypted, only on your PC).
-- SteamVR overlay (dashboard or wrist), in-headset notifications, and
-  auto-start when VRChat launches.
+- SteamVR overlay (dashboard or wrist) and auto-start when VRChat launches.
+- 🔔 **Notifications in your headset**: a speech bubble with its own colour for
+  each kind. You pick the place and size.
+- 💧 **Water break**: a reminder to drink after every 30 minutes in SteamVR. It's
+  on by default. Change the time or turn it off under VR Notifications.
 - Discord Rich Presence.
 - 10 themes (Noir, Ivory, Maison, Prism, Obsidian, Synthwave, Sakura, Matrix,
   Oceanic and Ember), a theme editor and custom backgrounds.
 
 **Your VRChat sessions** (read from VRChat's log on this PC — no login)
-- 👋 **Friend Alerts**: a headset toast (or Windows notification) when someone
-  on your list joins your instance, and optionally when they leave.
+- 👋 **Friend Alerts**: a notification in your headset (or from Windows) for
+  - invites, boops and friend requests
+  - people who join or leave your instance: everyone in friends and invite
+    worlds, only your friends in public and group ones, or just the names you pick. Friends
+    who boop or invite you are put on your list by themselves
+  - friends who come online or go offline, if you connect
+    [VRCX](https://github.com/vrcx-team/VRCX). It has to be running for that. The
+    app only reads your friends list and who is online from VRCX's file on your
+    PC.
 - 📊 **Session Recap**: when VRChat closes, how long you played, the worlds you
   visited, who you met and the songs you heard — with a history of past
   sessions, kept only on your PC.
@@ -77,7 +95,8 @@ Playing through your mic needs a [virtual cable](#playing-sound-through-your-mic
 **Looking after itself**
 - 🆕 **What's new** appears once after each update (and from Settings).
 - 🩺 **System Check** shows every outside service with a plain-English fix.
-- **Auto-updates** from GitHub Releases: a banner offers Download → Restart.
+- **Auto-updates** from GitHub Releases: choose Download, then Restart to
+  update. The app closes, updates and opens again, without setup pages.
 - Settings backup, export and import.
 
 There's also the code for a small iPhone companion app for standalone headsets
@@ -102,7 +121,7 @@ is exactly the one published, compare its hash with the `sha256` next to it on
 the release page (use the version you downloaded):
 
 ```powershell
-Get-FileHash "Uvs-Chat-Box-Setup-1.1.17.exe" -Algorithm SHA256
+Get-FileHash "Uvs-Chat-Box-Setup-1.1.19.exe" -Algorithm SHA256
 ```
 
 ## Playing sound through your mic
@@ -127,11 +146,14 @@ Through Mic needs Windows 11 or an up-to-date Windows 10.
 | Direction | Port | Used for |
 | --- | --- | --- |
 | App → VRChat | 9000 | `/chatbox/input` (text) and `/chatbox/typing` |
-| VRChat → App | 9001 | avatar parameters: `MuteSelf`, `Earmuffs`, `AFK`, `VRMode`, plus movement and your avatar's toggles for Movement Sounds |
+| VRChat → App | its own (OSCQuery) and 9001 | avatar parameters: `MuteSelf`, `Earmuffs`, `AFK`, `VRMode`, plus movement and your avatar's toggles for Movement Sounds |
+
+The app tells VRChat about a port of its own (OSCQuery), so another OSC app (e.g.
+VRCOSC) can keep 9001. You can turn this off on the **Connection** tab.
 
 For a standalone Quest, set the IP on the **Connection** tab to the headset's
-Wi-Fi IP. Only one app can receive VRChat's messages on port 9001 — System
-Check tells you if another one (e.g. VRCOSC) is using it.
+Wi-Fi IP. The app then only listens on port 9001, which only one app at a time can
+use. System Check tells you if another one has it.
 
 ## Development
 
@@ -148,6 +170,13 @@ npm run stats        # release download counts
 ```
 
 Shipping a new version: see **[RELEASING.md](RELEASING.md)**.
+
+### The optional VRChat login
+
+The app you download here has no VRChat login. The code has an optional one for
+Friend Alerts, and only `npm run package:login` builds an app with it. VRChat's
+[Creator Guidelines](https://hello.vrchat.com/creator-guidelines) don't allow
+apps to ask for a login, so using it is at your own risk. Don't share that build.
 
 ### Project layout
 
