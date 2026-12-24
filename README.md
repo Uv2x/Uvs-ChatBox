@@ -124,6 +124,21 @@ the release page (use the version you downloaded):
 Get-FileHash "Uvs-Chat-Box-Setup-1.1.19.exe" -Algorithm SHA256
 ```
 
+### The optional version with a VRChat login
+
+The normal app has no VRChat login, and most people don't need one. If you want
+Friend Alerts to know all your friends and who comes online without VRCX, the
+release page also has `Uvs-Chat-Box-<version>-with-login.exe`.
+
+- ⚠️ **VRChat's [Creator Guidelines](https://hello.vrchat.com/creator-guidelines)
+  don't allow apps to ask for a login.** Using it could get your VRChat account
+  in trouble, so it's at your own risk.
+- You log in on VRChat's own page, in a window that can't leave VRChat's website.
+  The app doesn't read your password. The login VRChat gives it stays on your PC,
+  encrypted by Windows, and is sent only to VRChat.
+- An update inside the app brings back the normal version and removes the saved
+  login.
+
 ## Playing sound through your mic
 
 Music Through Mic, and Movement Sounds when set to "Through my mic", mix your
@@ -166,17 +181,11 @@ npm run typecheck
 npm run lint
 npm test             # unit tests (builds first)
 npm run package      # installer in release/
+npm run package:login # the version with a VRChat login, in release-login/
 npm run stats        # release download counts
 ```
 
 Shipping a new version: see **[RELEASING.md](RELEASING.md)**.
-
-### The optional VRChat login
-
-The app you download here has no VRChat login. The code has an optional one for
-Friend Alerts, and only `npm run package:login` builds an app with it. VRChat's
-[Creator Guidelines](https://hello.vrchat.com/creator-guidelines) don't allow
-apps to ask for a login, so using it is at your own risk. Don't share that build.
 
 ### Project layout
 
