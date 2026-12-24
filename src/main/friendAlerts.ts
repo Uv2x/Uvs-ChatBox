@@ -147,7 +147,9 @@ export class FriendAlerter {
       send: (text: string, kind: 'friend' | NoticeKind) => void;
       /** People who turned out to be friends. */
       learn?: (names: string[]) => void;
-      /** A friend according to VRCX. */
+      /** Signed in to VRChat: online and offline come from there. */
+      loggedIn?: () => boolean;
+      /** A friend according to VRCX or VRChat. */
       knownFriend?: (name: string, userId: string) => boolean;
       now?: () => number;
     },
@@ -178,12 +180,13 @@ export class FriendAlerter {
     return cfg.who !== 'list' && this.opts.knownFriend?.(e.name, e.userId) === true;
   }
 
-  /** VRCX: a friend came online or went offline. */
+  /** VRCX or VRChat itself: a friend came online or went offline. The switches
+   *  under `vrcx` are for both. */
   onPresence(p: VrcxPresence): void {
     const cfg = this.opts.config();
-    if (!cfg?.enabled || !cfg.vrcx?.enabled) return;
-    if ((p.online ? cfg.vrcx.online : cfg.vrcx.offline) === false) return;
-    if (cfg.vrcx.who === 'list' && !isFriend(cfg.names, p.name, p.userId)) return;
+    if (!cfg?.enabled || (!cfg.vrcx?.enabled && !this.opts.loggedIn?.())) return;
+    if ((p.online ? cfg.vrcx?.online : cfg.vrcx?.offline) === false) return;
+    if (cfg.vrcx?.who === 'list' && !isFriend(cfg.names, p.name, p.userId)) return;
     // Back within the moment that is gathered: nothing happened.
     const { online, offline } = this.batch;
     const [here, other] = p.online ? [online, offline] : [offline, online];

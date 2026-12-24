@@ -3,6 +3,8 @@ import type { GameId, GamePlayed, GameResult } from '../shared/games';
 import type { HotkeyProblem } from '../shared/hotkeys';
 import type {
   AppSettings,
+  VrchatLoginAction,
+  VrchatLoginStatus,
   VrcxStatus,
   MediaInfo,
   BatteryStatus,
@@ -94,6 +96,7 @@ export interface ChatboxApi {
   }>;
   sessionsClear(): Promise<boolean>;
   onSessionsUpdated(cb: () => void): () => void;
+  vrchatLogin(action: VrchatLoginAction): Promise<VrchatLoginStatus>;
   vrcxStatus(): Promise<VrcxStatus>;
   friendAlertTest(): Promise<boolean>;
   // Movement sounds

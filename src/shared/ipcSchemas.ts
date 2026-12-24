@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { GAMES, type GameId } from './games';
 
+export const VrchatLoginSchema = z.enum(['status', 'signIn', 'cancel', 'signOut']);
 export const SendTargetSchema = z.enum(['desktop', 'vr', 'both']);
 
 export const OscSettingsSchema = z.object({

@@ -761,6 +761,7 @@ export const IPC = {
   SESSIONS_UPDATED: 'sessions:updated', // pushed to renderer
   FRIEND_ALERT_TEST: 'friends:alertTest',
   VRCX_STATUS: 'friends:vrcx',
+  VRCHAT_LOGIN: 'friends:login',
   // ---- Movement sounds ----
   MOTION_EVENT: 'motion:event', // pushed to renderer
   MOTION_GET_STATE: 'motion:getState',
@@ -875,3 +876,13 @@ export interface VrcxStatus {
   state: 'off' | 'missing' | 'closed' | 'on' | 'error';
   friends: number;
 }
+
+/** 'none': this build has no VRChat login. 'paused': signed in, Friend Alerts
+ *  is off. 'offline': signed in, trying to connect again. */
+export interface VrchatLoginStatus {
+  state: 'none' | 'out' | 'waiting' | 'connecting' | 'in' | 'offline' | 'paused';
+  name: string;
+  friends: number;
+  problem: string;
+}
+export type VrchatLoginAction = 'status' | 'signIn' | 'cancel' | 'signOut';

@@ -30,6 +30,8 @@ import type {
   AfkState,
   SessionRecap,
   VrcxStatus,
+  VrchatLoginAction,
+  VrchatLoginStatus,
   MotionLive,
   MotionPush,
   MicMusicStatus,
@@ -128,6 +130,8 @@ const api = {
     ipcRenderer.invoke(IPC.SESSIONS_LIST),
   sessionsClear: (): Promise<boolean> => ipcRenderer.invoke(IPC.SESSIONS_CLEAR),
   onSessionsUpdated: (cb: () => void) => sub<void>(IPC.SESSIONS_UPDATED, () => cb()),
+  vrchatLogin: (action: VrchatLoginAction): Promise<VrchatLoginStatus> =>
+    ipcRenderer.invoke(IPC.VRCHAT_LOGIN, action),
   vrcxStatus: (): Promise<VrcxStatus> => ipcRenderer.invoke(IPC.VRCX_STATUS),
   friendAlertTest: (): Promise<boolean> => ipcRenderer.invoke(IPC.FRIEND_ALERT_TEST),
   // ---- Movement sounds ----

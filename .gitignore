@@ -1,6 +1,7 @@
 node_modules/
 dist/
 release/
+release-login/
 mobile/dist/
 mobile/ios/
 mobile/android/

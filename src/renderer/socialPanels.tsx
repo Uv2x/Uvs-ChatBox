@@ -2,8 +2,14 @@
 // (no VRChat account), so they work for PC VRChat — desktop or SteamVR —
 // but not for a standalone Quest.
 
-import { useEffect, useRef, useState } from 'react';
-import type { AppSettings, SessionRecap, VrcxStatus } from '../shared/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  AppSettings,
+  SessionRecap,
+  VrchatLoginAction,
+  VrchatLoginStatus,
+  VrcxStatus,
+} from '../shared/types';
 import { useKept } from './kept';
 import { durationText, recapSummary } from '../shared/recapText';
 import { Chips } from './bubbleLabPanel';
@@ -94,6 +100,89 @@ function useVrcx(on: boolean): VrcxStatus | null {
   return on ? status : null;
 }
 
+/** The VRChat login, in a build that has one (null = it has none). */
+function useLogin(): [VrchatLoginStatus | null, (action: VrchatLoginAction) => void] {
+  const [status, setStatus] = useKept<VrchatLoginStatus | null>('vrchat-login', null);
+  const act = useCallback(
+    (action: VrchatLoginAction) => {
+      window.chatbox
+        .vrchatLogin(action)
+        .then(setStatus)
+        .catch(() => undefined);
+    },
+    [setStatus],
+  );
+  useEffect(() => {
+    act('status');
+    const id = window.setInterval(() => act('status'), 2_000);
+    return () => window.clearInterval(id);
+  }, [act]);
+  return [status && status.state !== 'none' ? status : null, act];
+}
+
+function loginSays(s: VrchatLoginStatus): string {
+  const who = s.name ? ` as ${s.name}` : '';
+  switch (s.state) {
+    case 'in':
+      return `🟢 Signed in${who}: ${s.friends} friends`;
+    case 'connecting':
+      return `🟡 Signed in${who}. Connecting to VRChat…`;
+    case 'offline':
+      return `🟡 Signed in${who}, but VRChat can't be reached. Trying again by itself.`;
+    case 'paused':
+      return '⚪ Signed in. Turn Friend Alerts on to use it.';
+    case 'waiting':
+      return '🟡 Log in to VRChat in the window that opened.';
+    default:
+      return s.problem ? `🔴 ${s.problem}` : '';
+  }
+}
+
+function LoginSection(props: {
+  status: VrchatLoginStatus;
+  act: (action: VrchatLoginAction) => void;
+  enabled: boolean;
+}) {
+  const { status, act, enabled } = props;
+  const says = loginSays(status);
+  return (
+    <FeatSection title="Your VRChat account" wide>
+      <p className="small muted">
+        Knows all your friends and tells you when they come online, without VRCX. Invites and boops
+        come in when VRChat is closed too. You log in on VRChat&apos;s own page, in a window of its
+        own, and this app doesn&apos;t read your password. Use your username and password there: the
+        window never leaves VRChat&apos;s website, so the Steam or Google buttons don&apos;t work.
+        VRChat&apos;s rules don&apos;t allow apps to do this: use it at your own risk.
+      </p>
+      {says && (
+        <p className="small" role="status">
+          {says}
+        </p>
+      )}
+      <div className="row wrap">
+        {status.state === 'out' ? (
+          <button className="btn" disabled={!enabled} onClick={() => act('signIn')}>
+            Sign in with VRChat
+          </button>
+        ) : status.state === 'waiting' ? (
+          <>
+            <button className="btn ghost" onClick={() => act('signIn')}>
+              Show the window
+            </button>
+            <button className="btn ghost" onClick={() => act('cancel')}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button className="btn ghost" onClick={() => act('signOut')}>
+            Sign out
+          </button>
+        )}
+      </div>
+    </FeatSection>
+  );
+}
+
 const lower = (names: readonly string[]) => new Set(names.map((n) => n.toLowerCase()));
 
 function parseNames(text: string): string[] {
@@ -137,6 +226,8 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
   const vrcx = cfg.vrcx ?? { enabled: false };
   const vrcxOn = cfg.enabled && vrcx.enabled;
   const vrcxNow = useVrcx(vrcxOn);
+  const [login, loginAct] = useLogin();
+  const signedIn = !!login && ['in', 'connecting', 'offline'].includes(login.state);
   const saveVrcx = (patch: Partial<typeof vrcx>) => save({ vrcx: { ...vrcx, ...patch } });
 
   const [sessions] = useSessions();
@@ -161,8 +252,8 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
           <>
             Tells you when friends <b>join your world</b>, invite you, boop you or want to be your
             friend: in your headset when you play in VR, otherwise as a Windows notification. It
-            reads VRChat&apos;s log on this PC, so there&apos;s no login, but it doesn&apos;t work
-            on a standalone Quest.
+            reads VRChat&apos;s log on this PC{login ? '' : ', so there\u2019s no login'}, but it
+            doesn&apos;t work on a standalone Quest.
           </>
         }
         toggle={{
@@ -190,7 +281,7 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
             <>
               <Chips
                 label="Tell me about"
-                names={vrcx.enabled || who === 'friends' ? WHO : WHO_PLAIN}
+                names={vrcx.enabled || signedIn || who === 'friends' ? WHO : WHO_PLAIN}
                 value={who}
                 onPick={(w) => save({ who: w })}
               />
@@ -233,7 +324,9 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
           {result && <p className="small">{result}</p>}
         </FeatSection>
 
-        <FeatSection title="Online and offline, with VRCX" wide>
+        {login && <LoginSection status={login} act={loginAct} enabled={cfg.enabled} />}
+
+        <FeatSection title={login ? 'Online and offline' : 'Online and offline, with VRCX'} wide>
           <Check
             disabled={!cfg.enabled}
             checked={vrcx.enabled}
@@ -246,7 +339,7 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
               {vrcxSays(vrcxNow)}
             </p>
           )}
-          {vrcxOn && (
+          {(vrcxOn || (cfg.enabled && signedIn)) && (
             <>
               <Check
                 checked={vrcx.online !== false}

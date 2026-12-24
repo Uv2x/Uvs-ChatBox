@@ -10,6 +10,7 @@ import {
   nativeImage,
   dialog,
   Notification,
+  powerMonitor,
   MessageChannelMain,
   type IpcMainInvokeEvent,
 } from 'electron';
@@ -61,6 +62,9 @@ import { WaterClock, waterConfig, waterLine } from '../shared/water';
 import { SessionRecorder, SessionHistory, mergeRecap, recapNotifyText } from './sessionRecap';
 import { FriendAlerter, withFriends } from './friendAlerts';
 import { VrcxWatch } from './vrcx';
+import { VrchatLogin } from './vrchatLogin';
+import { openLoginWindow } from './vrchatLoginWindow';
+import { windowsVault } from './secretKey';
 import { MotionDetector } from './motion';
 // Music through my mic: captures Spotify on its own and streams it to the
 // page, which mixes it into the mic VRChat hears.
@@ -110,6 +114,7 @@ import type {
   MotionLive,
   MotionMove,
   MotionPush,
+  VrchatLoginStatus,
 } from '../shared/types';
 import {
   AppSettingsSchema,
@@ -118,6 +123,7 @@ import {
   TypingSchema,
   IdSchema,
   PlayGameSchema,
+  VrchatLoginSchema,
 } from '../shared/ipcSchemas';
 
 // ---- Logging (item §9) ---------------------------------------------------
@@ -195,9 +201,41 @@ const sessionHistory = new SessionHistory(() =>
 );
 let sessionSongTimer: NodeJS.Timeout | null = null;
 // Friend alerts: toast when someone on the list joins your instance.
-const vrcx = new VrcxWatch({ onPresence: (p) => friendAlerts.onPresence(p) });
+const vrcx = new VrcxWatch({
+  // Not twice, when VRChat tells it itself.
+  onPresence: (p) => {
+    if (!login?.signedIn) friendAlerts.onPresence(p);
+  },
+});
+/** VRChat doesn't allow apps to hold a login, so the public build has none:
+ *  only `npm run package:login` puts this mark in its package.json. */
+function hasLogin(): boolean {
+  try {
+    const raw = readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8');
+    return (JSON.parse(raw) as { vrchatLogin?: unknown }).vrchatLogin === true;
+  } catch {
+    return false;
+  }
+}
+const login = hasLogin()
+  ? new VrchatLogin({
+      file: path.join(app.getPath('userData'), 'vrchat-login.bin'),
+      vault: windowsVault,
+      agent: `Uvs-Chat-Box/${app.getVersion()} (+https://github.com/Uv2x/Uvs-ChatBox)`,
+      openWindow: (onLogin, onClosed) => openLoginWindow(win, onLogin, onClosed),
+      onPresence: (p) => friendAlerts.onPresence(p),
+      onNotice: (n) => friendAlerts.onNotice(n),
+    })
+  : null;
+// A login left by the other build must not stay behind on the PC.
+if (!login)
+  fsp
+    .rm(path.join(app.getPath('userData'), 'vrchat-login.bin'), { force: true })
+    .catch((e: Error) => log.warn('[vrchat login] left behind:', e.message));
 const friendAlerts = new FriendAlerter({
-  knownFriend: (name, userId) => vrcx.isFriend(name, userId),
+  loggedIn: () => login?.signedIn === true,
+  knownFriend: (name, userId) =>
+    vrcx.isFriend(name, userId) || login?.isFriend(name, userId) === true,
   config: () => store.get().friendAlerts,
   send: (text, kind) => void alertUser(kind, text),
   learn: (found) => {
@@ -2050,6 +2088,7 @@ function applySettings(settings: AppSettings): void {
   reconfigureVrchatWatch(settings);
   reconfigureOverlay(settings);
   vrcx.setEnabled(vrcxWanted(settings));
+  void login?.setEnabled(settings.friendAlerts?.enabled === true);
   motion.setEnabled(settings.motionSounds?.enabled === true);
   checkClub(); // Music Through Mic too
   reconfigureDiscord(settings);
@@ -2616,6 +2655,14 @@ function registerIpc(): void {
   safeHandle(IPC.PING_NOW, null, () => pinger.read(currentPingTarget(store.get())));
 
   safeHandle(IPC.VRCX_STATUS, null, () => vrcx.status());
+  safeHandle(IPC.VRCHAT_LOGIN, VrchatLoginSchema, async (action): Promise<VrchatLoginStatus> => {
+    if (!login) return { state: 'none', name: '', friends: 0, problem: '' };
+    // Signing in takes a while: the page asks how it is going.
+    if (action === 'signIn') login.signIn();
+    else if (action === 'cancel') login.cancel();
+    else if (action === 'signOut') await login.signOut();
+    return login.status();
+  });
   safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
     await alertUser('friend', '👋 Test: a friend joined your instance');
     return true;
@@ -3453,6 +3500,8 @@ app.whenReady().then(async () => {
   lowBatteryTimer = setInterval(() => void checkLowBattery(), 60_000);
   waterTimer = setInterval(() => void checkWater(), 60_000);
   vrcx.setEnabled(vrcxWanted(settings));
+  void login?.setEnabled(settings.friendAlerts?.enabled === true);
+  powerMonitor.on('resume', () => login?.reconnect());
   if (vrchatLogNeeded(settings)) vrchatLog.start();
 
   // Auto-start/stop the live loop with VRChat.exe. Only a loop the watcher
@@ -3518,6 +3567,7 @@ app.on('window-all-closed', () => {
   void saveSessionSoFar(); // before the watcher forgets when it began
   vrchatWatch.stop();
   vrcx.dispose();
+  login?.dispose();
   friendAlerts.dispose();
   motion.dispose();
   if (sessionSongTimer) clearInterval(sessionSongTimer);

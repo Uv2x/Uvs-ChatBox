@@ -21,6 +21,7 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,css,html,json}\"",
     "package": "npm run build && electron-builder --win --x64 && npm run hash:release",
     "package:dir": "npm run build && electron-builder --win --dir",
+    "package:login": "npm run build && electron-builder --win --x64 --publish never -c.extraMetadata.vrchatLogin=true -c.directories.output=release-login -c.nsis.artifactName=Uvs-Chat-Box-${version}-with-login.${ext}",
     "hash:release": "node scripts/hash-release.js",
     "stats": "node scripts/download-stats.js",
     "test": "npm run build:main && node --require ./tests/quiet-log.js --test tests/*.test.js",
