@@ -45,6 +45,7 @@ import { VRActivityProbe } from './vrActivity';
 import {
   EMPTY_LOG,
   VrchatLog,
+  type LogNotice,
   type LogPlayerEvent,
   type LogWorldEvent,
   type VrchatLogSnapshot,
@@ -58,7 +59,8 @@ import { toastImage } from './toastImage';
 import { toastLook, type Toast, type ToastKind } from '../shared/toastCard';
 import { WaterClock, waterConfig, waterLine } from '../shared/water';
 import { SessionRecorder, SessionHistory, mergeRecap, recapNotifyText } from './sessionRecap';
-import { FriendAlerter } from './friendAlerts';
+import { FriendAlerter, withFriends } from './friendAlerts';
+import { VrcxWatch } from './vrcx';
 import { MotionDetector } from './motion';
 // Music through my mic: captures Spotify on its own and streams it to the
 // page, which mixes it into the mic VRChat hears.
@@ -74,6 +76,7 @@ import { pillWay } from '../shared/chatboxText';
 import { FRAME_MOVE_MS } from '../shared/frames';
 import { LAB_SAMPLE, labConfig, labMoves } from '../shared/bubbleLab';
 import { PinRotation, turnOver } from '../shared/pinRotation';
+import { SteadyLook, levelIn, pagesLevel, type SteadyLevel } from '../shared/steadyLook';
 import { pageAt, pageMs, pagesFor, pagesMs, turnMs, wholeLines } from '../shared/pages';
 import {
   GameTable,
@@ -192,9 +195,21 @@ const sessionHistory = new SessionHistory(() =>
 );
 let sessionSongTimer: NodeJS.Timeout | null = null;
 // Friend alerts: toast when someone on the list joins your instance.
+const vrcx = new VrcxWatch({ onPresence: (p) => friendAlerts.onPresence(p) });
 const friendAlerts = new FriendAlerter({
+  knownFriend: (name, userId) => vrcx.isFriend(name, userId),
   config: () => store.get().friendAlerts,
-  send: (text) => void alertUser('friend', text),
+  send: (text, kind) => void alertUser(kind, text),
+  learn: (found) => {
+    const cur = store.get();
+    const names = cur.friendAlerts && withFriends(cur.friendAlerts, found);
+    if (!cur.friendAlerts || !names) return;
+    log.info(`[friendAlerts] ${names.length - cur.friendAlerts.names.length} new on the list`);
+    store
+      .save({ ...cur, friendAlerts: { ...cur.friendAlerts, names } })
+      .then(pushSettings)
+      .catch((e) => log.warn('[settings] save failed:', e));
+  },
 });
 // Movement sounds: VRChat movement parameters -> walk/run/jump… events that
 // the renderer turns into sounds (it owns audio output + device choice).
@@ -276,13 +291,19 @@ function visiblePins(settings: AppSettings, now = Date.now()) {
 /** The chatbox lines for the pinned items.
  *  - Rotation on (default): one pin at a time, on the pinRotateSec clock.
  *  - Rotation off: all of them, under each other.
- *  What is too long for the chatbox comes one page at a time (`paged`). */
-function pinnedNow(settings: AppSettings): { texts: string[]; paged: boolean } {
+ *  What is too long for the chatbox comes one page at a time. */
+function pinnedNow(settings: AppSettings): {
+  texts: string[];
+  /** All pages, when `texts` is one of them. */
+  pages?: string[];
+  turns: string[];
+} {
   const now = Date.now();
   const items = visiblePins(settings, now);
-  if (items.length === 0) return { texts: [], paged: false };
+  if (items.length === 0) return { texts: [], turns: [] };
 
   let texts = items.map((p) => p.text);
+  let turns: string[] = [];
   if (settings.pinRotate !== false) {
     const everySec = settings.pinRotateSec ?? 5;
     const pick = pinRotation.pick(
@@ -294,11 +315,14 @@ function pinnedNow(settings: AppSettings): { texts: string[]; paged: boolean } {
       },
       now,
     );
+    // The long ones come in pages, which are made to fit.
+    turns = texts.map((t) => t.trim()).filter((t) => t && pagesFor(t, settings).length < 2);
     texts = pick ? [pick.text] : [];
   }
   const pages = pagesFor(texts.join('\n'), settings);
-  if (pages.length < 2) return { texts, paged: false };
-  return { texts: [pageAt(pages, now - pinRotation.shownSince())], paged: true };
+  // One page can still differ from what was typed: *bold* that was too long.
+  if (pages.length < 2) return { texts, turns };
+  return { texts: [pageAt(pages, now - pinRotation.shownSince())], pages, turns };
 }
 
 /** Shown alone for a while, before the normal chatbox comes back: the result
@@ -313,7 +337,9 @@ function momentNow(): string | null {
 
 /** With live updates off there is no loop to turn the pages. */
 const pager = new Pager((text) => {
-  void osc.sendChatbox(text, true, false).catch((e) => log.warn('[osc] send failed:', e));
+  const level = pagesLevel(moment?.pages ?? [text], store.get());
+  tellPreview(text, level);
+  void osc.sendChatbox(text, true, false, level).catch((e) => log.warn('[osc] send failed:', e));
 });
 
 /** Something else is up now, or nothing should be. */
@@ -322,10 +348,13 @@ function endMoment(): void {
   pager.stop();
 }
 
-/** A long message went out without being pinned: show the rest of it. */
+/** A message went out without being pinned: show the rest of it. With live
+ *  updates on it also stays up long enough to be read. */
 function showPages(pages: string[]): void {
   endMoment();
-  if (pages.length < 2) return;
+  // The live loop shows its own.
+  if (!liveTimer && pages[0]?.trim()) tellPreview(pages[0], pagesLevel(pages, store.get()));
+  if (pages.length < 2 && !(liveTimer && pages[0]?.trim())) return;
   const since = Date.now();
   moment = { pages, since, until: since + pagesMs(pages) };
   if (liveTimer) return;
@@ -366,7 +395,10 @@ function playGame(game: GameId, question = ''): GameResult {
     moment = null;
     // Back to what was up before, or nothing.
     if (engine.getState().lastSentText && store.get().refreshLoop.enabled) keepAliveNow();
-    else void osc.clear().catch((e) => log.warn('[osc] clear failed:', e));
+    else {
+      tellPreview('');
+      void osc.clear().catch((e) => log.warn('[osc] clear failed:', e));
+    }
   });
   return { ok: true, text };
 }
@@ -469,6 +501,7 @@ let secondaryTz = 0;
 let lastLyric: string | null = null;
 /** What the window shows as the chatbox text. */
 let lastPreview = '';
+let lastPreviewLevel: SteadyLevel | undefined;
 /** What was on show at the last send because of a clock (see turnsKey). */
 let shownTurns = '';
 let paceTimer: NodeJS.Timeout | null = null;
@@ -1254,7 +1287,11 @@ async function gatherAndSend(settings: AppSettings): Promise<void> {
 /** The chatbox text for one update: the winning clip or the module lines,
  *  plus the second-row line. The main loop and the lyric fast path both use
  *  it, so they send the same thing. */
-function composeChatbox(readings: FormatInput): string {
+function composeChatbox(readings: FormatInput): {
+  text: string;
+  second: string;
+  input: FormatInput;
+} {
   const settings = readings.settings;
   const input: FormatInput = {
     ...readings,
@@ -1263,9 +1300,11 @@ function composeChatbox(readings: FormatInput): string {
   const clipPick = settings.chatboxClips?.enabled ? pickClip(input) : null;
   // What the user sent is shown above the clip, or it would seem lost.
   const mainText = clipPick
-    ? [...(input.pinnedTexts ?? []), clipPick.text].join('\n')
+    ? [...(input.pinnedTexts ?? []).map((t) => t.trim()).filter(Boolean), clipPick.text].join('\n')
     : formatChatbox(input);
-  return [mainText, secondRow(input)].filter((line) => line.trim()).join('\n');
+  const second = secondRow(input);
+  const text = [mainText, second].filter((line) => line.trim()).join('\n');
+  return { text, second, input };
 }
 
 /** The second row now. A line with nothing to show gives its turn away, so the
@@ -1321,14 +1360,26 @@ function turnsKey(settings: AppSettings): string {
   ]);
 }
 
+/** Keeps the look the same from one update to the next. */
+const steadyLook = new SteadyLook();
+
+/** Counts up when the settings change. */
+let settingsNo = 0;
+let settingsSeen: AppSettings | null = null;
+
 /** The chatbox text from the last readings: nothing is read again. */
 function composeNow(settings: AppSettings): string {
   const alone = momentNow();
-  if (alone !== null) return alone;
+  if (alone !== null) {
+    return steadyLook.settle(
+      { text: alone, typed: alone, pages: moment?.pages, passing: true },
+      settings,
+    );
+  }
   const m = lastMedia;
   // Picked last: a pin removed while the readings came in is gone.
   const pinned = pinnedNow(settings);
-  const text = composeChatbox({
+  const { text, second, input } = composeChatbox({
     settings,
     media: m,
     stats: lastStats,
@@ -1345,7 +1396,31 @@ function composeNow(settings: AppSettings): string {
     pinnedTexts: pinned.texts,
   });
   // A page leaves little room: no half lines under it.
-  return pinned.paged ? wholeLines(text, settings) : text;
+  const whole = pinned.pages ? wholeLines(text, settings) : text;
+  if (settings !== settingsSeen) settingsNo++;
+  settingsSeen = settings;
+  const rows = second ? (settings.secondaryCycle?.moduleIds ?? []) : [];
+  const typed = pinned.texts
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .join('\n');
+  return steadyLook.settle(
+    {
+      text: whole,
+      typed,
+      turns: pinned.turns,
+      song: m ? [m.title, m.artist] : [],
+      lyrics: lastLyric ? `♪ ${lastLyric}`.split('\n') : [],
+      second: {
+        now: second,
+        all: rows.map((id) => formatSingleModule({ ...input, tzIndex: secondaryTz }, id)),
+      },
+      pages: pinned.pages,
+      setup: JSON.stringify([settingsNo, pinned.turns]),
+      every: settings.updateIntervalSec * 1000,
+    },
+    settings,
+  );
 }
 
 /** Everything the window shows live. */
@@ -1360,13 +1435,15 @@ function tellWindow(patch: Partial<LivePayload> = {}): void {
     telemetry: null,
     time: new Date().toISOString(),
     preview: lastPreview,
+    previewLevel: levelIn(lastPreviewLevel, store.get()),
     pinSince: pinRotation.shownSince(),
     ...patch,
   } satisfies LivePayload);
 }
 
-function tellPreview(text: string): void {
+function tellPreview(text: string, level = steadyLook.levelFor(store.get())): void {
   lastPreview = text;
+  lastPreviewLevel = level;
   tellWindow();
 }
 
@@ -1408,7 +1485,8 @@ async function sendLive(text: string, settings: AppSettings): Promise<void> {
   try {
     // Always straight to the chatbox: `false` opens VRChat's keyboard, which
     // an automatic update must never do.
-    await osc.sendChatbox(text, true, playSound);
+    // The look that osc has now, also when it was changed during this update.
+    await osc.sendChatbox(text, true, playSound, steadyLook.levelFor(store.get()));
   } catch (e) {
     if (lastChatboxSent === text) lastChatboxSent = '';
     throw e;
@@ -1940,6 +2018,9 @@ let wasPinning = true;
 
 /** Bring every service in line with `settings`. The one place for this: a
  *  save, a reset, an import and a restore all go through here. */
+const vrcxWanted = (s: AppSettings): boolean =>
+  s.friendAlerts?.enabled === true && s.friendAlerts.vrcx?.enabled === true;
+
 function applySettings(settings: AppSettings): void {
   osc.configure(settings.osc);
   reconfigureOscQuery(settings);
@@ -1968,6 +2049,7 @@ function applySettings(settings: AppSettings): void {
   afkDet.setRemoteTarget(isRemoteHost(settings.osc.ip));
   reconfigureVrchatWatch(settings);
   reconfigureOverlay(settings);
+  vrcx.setEnabled(vrcxWanted(settings));
   motion.setEnabled(settings.motionSounds?.enabled === true);
   checkClub(); // Music Through Mic too
   reconfigureDiscord(settings);
@@ -2112,17 +2194,22 @@ function registerIpc(): void {
     return true;
   });
 
-  const sendTest = async (text: string): Promise<SendResult> => {
+  const sendTest = async (text: string, level?: SteadyLevel): Promise<SendResult> => {
     const s = store.get();
     osc.configure(s.osc);
     if (osc.isExternalChatbox()) return { ok: false, reason: 'external' };
     if (osc.isPaused()) return { ok: false, reason: 'paused' };
-    await osc.sendChatbox(text, true, false);
+    await osc.sendChatbox(text, true, false, level);
     putBackSoon();
     return { ok: true };
   };
   safeHandle(IPC.PILL_TEST, null, () => sendTest('Pill test ✓'));
-  safeHandle(IPC.LOOK_TEST, null, () => sendTest(LAB_SAMPLE));
+  // Your own chatbox when there is one, as the page shows it.
+  safeHandle(IPC.LOOK_TEST, null, () =>
+    lastPreview.trim()
+      ? sendTest(lastPreview, levelIn(lastPreviewLevel, store.get()))
+      : sendTest(LAB_SAMPLE),
+  );
 
   safeHandle(IPC.START_LIVE, null, () => {
     liveAutoStartedByVrchat = false;
@@ -2528,6 +2615,7 @@ function registerIpc(): void {
   safeHandle(IPC.NET_NOW, null, () => sysStats.netNow());
   safeHandle(IPC.PING_NOW, null, () => pinger.read(currentPingTarget(store.get())));
 
+  safeHandle(IPC.VRCX_STATUS, null, () => vrcx.status());
   safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
     await alertUser('friend', '👋 Test: a friend joined your instance');
     return true;
@@ -3097,6 +3185,7 @@ function wireEventSources(): void {
         // Nothing else will empty it when that was the text on show.
         if (tick.forgot) {
           endMoment();
+          tellPreview('');
           void osc.clear().catch((e) => log.warn('[osc] clear failed:', e));
         }
       } else if (s.pinSentMessages !== false) {
@@ -3104,7 +3193,7 @@ function wireEventSources(): void {
       } else {
         const pages = pagesFor(engine.getState().lastSentText, s);
         void osc
-          .sendChatbox(pages[0] ?? '', true, s.osc.playSound)
+          .sendChatbox(pages[0] ?? '', true, s.osc.playSound, pagesLevel(pages, s))
           .catch((e) => log.warn('[osc] send failed:', e));
         showPages(pages);
       }
@@ -3344,10 +3433,14 @@ app.whenReady().then(async () => {
   // Session recap + friend alerts ride on the VRChat log's events. A new log
   // file means a new VRChat session (or the reader re-reading from the top).
   vrchatLog.on('file', () => sessionRecorder.reset());
-  vrchatLog.on('self', (name: string) => sessionRecorder.setSelf(name));
+  vrchatLog.on('self', (name: string) => {
+    sessionRecorder.setSelf(name);
+    friendAlerts.setSelf(name);
+  });
+  vrchatLog.on('notice', (n: LogNotice) => friendAlerts.onNotice(n));
   vrchatLog.on('world', (e: LogWorldEvent) => {
     sessionRecorder.onWorld(e);
-    friendAlerts.onWorld(e.at);
+    friendAlerts.onWorld(e.at, e.instanceType);
   });
   vrchatLog.on('leftRoom', () => friendAlerts.onLeftRoom());
   vrchatLog.on('join', (e: LogPlayerEvent) => {
@@ -3359,6 +3452,7 @@ app.whenReady().then(async () => {
   sessionSongTimer = setInterval(() => void sampleSessionSong(), 20_000);
   lowBatteryTimer = setInterval(() => void checkLowBattery(), 60_000);
   waterTimer = setInterval(() => void checkWater(), 60_000);
+  vrcx.setEnabled(vrcxWanted(settings));
   if (vrchatLogNeeded(settings)) vrchatLog.start();
 
   // Auto-start/stop the live loop with VRChat.exe. Only a loop the watcher
@@ -3423,6 +3517,7 @@ app.on('window-all-closed', () => {
   autoResponder?.stop();
   void saveSessionSoFar(); // before the watcher forgets when it began
   vrchatWatch.stop();
+  vrcx.dispose();
   friendAlerts.dispose();
   motion.dispose();
   if (sessionSongTimer) clearInterval(sessionSongTimer);

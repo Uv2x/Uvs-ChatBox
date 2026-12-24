@@ -16,12 +16,21 @@ export interface ChatboxStyle {
   caps?: BubbleLook['caps'];
 }
 
+/** Capitals and effects, before the font. Doing it twice changes nothing. */
+export function effectChatbox(text: string, style: ChatboxStyle): string {
+  const small = style.font === 'small-caps';
+  const caps = style.caps ?? 'typed';
+  // A movie title in small caps: only the first letters are big.
+  const cased = applyCaps(small && caps === 'title' ? applyCaps(text, 'lower') : text, caps);
+  return style.markdown ? applyTextEffects(cased, small) : cased;
+}
+
 /** The words as they leave: effects first (they become non-ASCII glyphs the
- *  font then leaves alone), then the font. */
+ *  font then leaves alone), then the font. Small caps makes all letters small
+ *  capitals, unless big ones were asked for. */
 export function styleChatbox(text: string, style: ChatboxStyle): string {
-  const cased = applyCaps(text, style.caps ?? 'typed');
-  const effected = style.markdown ? applyTextEffects(cased) : cased;
-  return transformFont(effected, (style.font ?? 'plain') as FontStyle);
+  const big = style.caps === 'upper' || style.caps === 'title';
+  return transformFont(effectChatbox(text, style), (style.font ?? 'plain') as FontStyle, big);
 }
 
 /** Cut to `max` UTF-16 units, what VRChat counts, without splitting a

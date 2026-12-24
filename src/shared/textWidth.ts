@@ -2,8 +2,9 @@
 // box). Estimated from Noto Sans, which VRChat's text looks like. Needed to
 // line rows up and to break them before VRChat does.
 
-/** About where VRChat starts a new row. */
-export const ROW_EMS = 16;
+/** Where VRChat starts a new row. Measured in the game (December 2026): a row of
+ *  14.9 stayed whole, one of 15.5 did not. */
+export const ROW_EMS = 15;
 
 /** Takes up room but shows nothing. The text engine counts it as a letter, so
  *  it also works at the end of a row, where spaces are ignored. */
@@ -22,6 +23,15 @@ const ASCII = [
   258, 935, 618, 605, 615, 615, 413, 479, 361, 618, 508, 786, 529, 510, 470, 381, 551, 381, 572,
 ];
 
+/** The small capitals of the "small-caps" font. Measured in the game: 0.82 of
+ *  the capital, the same for four lines of text. */
+const SMALL = new Map(
+  [...'ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀᴛᴜᴠᴡʏᴢ'].map((ch, i) => [
+    ch,
+    (ASCII['ABCDEFGHIJKLMNOPQRTUVWYZ'.charCodeAt(i) - 32] ?? 572) * 0.00082,
+  ]),
+);
+
 /** What people see as one character: a letter with its accents, an emoji with
  *  its skin tone or its family, a flag. */
 const CHARACTERS =
@@ -32,6 +42,8 @@ export const characters = (text: string): string[] => text.match(CHARACTERS) ?? 
 function charEms(ch: string): number {
   const c = ch.codePointAt(0) ?? 0;
   if (c >= 32 && c < 127) return (ASCII[c - 32] ?? 572) / 1000;
+  const small = SMALL.get(ch);
+  if (small !== undefined) return small;
   if (c < 32 || (c >= 0x200b && c <= 0x200f)) return 0;
   if (c === 0x3164) return FILLER_EMS;
   if (c === 0x2009) return THIN_EMS;

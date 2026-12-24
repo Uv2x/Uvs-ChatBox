@@ -380,6 +380,147 @@ test('friend alerts: who is here, who joined, and no noise', () => {
   fa.dispose();
 });
 
+// The lines as VRChat writes them (names and ids made up).
+const notice = (type, details = '', opts = {}) => {
+  const {
+    from = 'Alice',
+    id = `not_${type}`,
+    created = '12/24/2026 19:59:58',
+    seen = 'False',
+  } = opts;
+  const to = type === 'friendRequest' ? '' : 'usr_me';
+  return `${opts.how ?? 'Received Notification: '}<Notification from username:${from}, sender user id:usr_${from.toLowerCase()} to ${to} of type: ${type}, id: ${id}, created at: ${created} UTC, details: {{${details}}}, type:${type}, m seen:${seen}, message: "${opts.message ?? ''}">`;
+};
+
+test('invites, boops and friend requests are read from the log', () => {
+  const { parseNotice, VrchatLog } = require(path.join(dist, 'vrchatLog.js'));
+  const invite = parseNotice(
+    notice(
+      'invite',
+      'worldId=wrld_1:23~private(usr_alice), worldName=The Pug․1‚ late, inviteMessage=come‚ now',
+    ),
+    5,
+  );
+  assert.deepEqual(invite, {
+    type: 'invite',
+    id: 'not_invite',
+    from: 'Alice',
+    userId: 'usr_alice',
+    world: 'The Pug.1, late',
+    message: 'come, now',
+    seen: false,
+    accepted: false,
+    created: Date.UTC(2026, 11, 24, 19, 59, 58),
+    at: 5,
+  });
+  assert.equal(parseNotice(notice('friendRequest'), 5).userId, 'usr_alice');
+  assert.equal(parseNotice(notice('boop', 'emojiId=x', { seen: 'True' }), 5).seen, true);
+  assert.equal(parseNotice(notice('requestInvite', 'requestMessage=hi'), 5).message, 'hi');
+  assert.equal(parseNotice(notice('boop', '', { created: '24.12.2026 19:59' }), 5).created, null);
+  assert.equal(parseNotice(notice('group'), 5), null);
+  // A message that looks like another notification changes nothing.
+  assert.equal(
+    parseNotice(notice('boop', '', { message: 'of type: invite, id: x' }), 5).type,
+    'boop',
+  );
+
+  const reader = new VrchatLog(fs.mkdtempSync(path.join(os.tmpdir(), 'uvs-log-')));
+  const got = [];
+  reader.on('notice', (n) => got.push([n.type, n.accepted]));
+  const feed = (msg) => reader.processLine(`2026.12.24 20:00:00 Debug      -  ${msg}`);
+  feed(notice('boop'));
+  feed(notice('friendRequest', '', { how: 'AcceptNotification for notification:' }));
+  feed(notice('boop', '', { how: '[API] Mark Notification as seen:' }));
+  feed(`[MyWorld] ${notice('boop')}`);
+  assert.deepEqual(got, [
+    ['boop', false],
+    ['friendRequest', true],
+  ]);
+});
+
+test('friend alerts: invites and boops are shown once, old ones not at all', () => {
+  const { FriendAlerter } = require(path.join(dist, 'friendAlerts.js'));
+  const { parseNotice } = require(path.join(dist, 'vrchatLog.js'));
+  const sent = [];
+  const learned = [];
+  let cfg = { enabled: true, names: [], onLeave: true };
+  let now = Date.UTC(2026, 11, 24, 20, 0, 0);
+  const fa = new FriendAlerter({
+    config: () => cfg,
+    send: (text, kind) => sent.push(`${kind} ${text}`),
+    learn: (names) => learned.push(...names),
+    now: () => now,
+  });
+  const get = (...a) => fa.onNotice(parseNotice(notice(...a), now));
+  get('invite', 'worldId=wrld_1:2, worldName=Club, inviteMessage=come');
+  get('invite', 'worldId=wrld_1:2, worldName=Club, inviteMessage=come');
+  get('requestInvite', '', { from: 'Bob' });
+  get('inviteResponse', 'inResponseTo=x, responseMessage=on my way', { from: 'Bob' });
+  get('boop', '', { from: 'Cat' });
+  get('friendRequest', '', { from: 'Dan' });
+  assert.deepEqual(sent.splice(0), [
+    'invite 💌 Alice invited you to Club: “come”',
+    'invite 🙋 Bob wants to join you',
+    'invite 💬 Bob answered your invite: “on my way”',
+    'boop 👉 Cat booped you',
+    'request 🤝 Dan wants to be your friend',
+  ]);
+  // Written again when VRChat starts, seen already, or weeks old.
+  now += 20_000;
+  get('boop', '', { from: 'Cat' });
+  get('boop', '', { from: 'Eve', id: 'a', seen: 'True' });
+  get('friendRequest', '', { from: 'Fay', id: 'b', created: '11/01/2026 10:00:00' });
+  fa.onNotice(parseNotice(notice('boop', '', { from: 'Gus', id: 'c' }), now - 10 * 60_000));
+  assert.deepEqual(sent, []);
+  // The same person again, later: a new one.
+  get('boop', '', { from: 'Cat', id: 'd' });
+  assert.equal(sent.splice(0).length, 1);
+
+  cfg = { ...cfg, invites: false, inviteRequests: false, boops: false, friendRequests: false };
+  now += 60_000;
+  for (const type of ['invite', 'requestInvite', 'inviteResponse', 'boop', 'friendRequest'])
+    get(type, '', { from: 'Hal', id: `h${type}` });
+  assert.deepEqual(sent, []);
+
+  // Only friends can boop or invite; anybody can ask to be one.
+  fa.flush();
+  for (const name of ['Alice', 'Bob', 'Cat', 'Eve', 'Gus', 'Hal'])
+    assert.ok(learned.includes(name));
+  assert.ok(!learned.includes('Dan'));
+  get('friendRequest', '', { from: 'Dan', how: 'AcceptNotification for notification:' });
+  fa.flush();
+  assert.ok(learned.includes('Dan'));
+  fa.dispose();
+});
+
+test('friend alerts: who counts depends on the world, never yourself', () => {
+  const { FriendAlerter, withFriends } = require(path.join(dist, 'friendAlerts.js'));
+  const now = 1_000_000_000;
+  const joined = (who, world, more = {}) => {
+    const sent = [];
+    const cfg = { enabled: true, names: ['Zoe'], onLeave: true, who, ...more };
+    const fa = new FriendAlerter({ config: () => cfg, send: (t) => sent.push(t), now: () => now });
+    fa.setSelf('Me');
+    fa.onWorld(now - 60_000, world);
+    for (const name of ['Me', 'Alice', 'Zoe']) fa.onJoin({ name, userId: '', at: now });
+    fa.flush();
+    fa.dispose();
+    return sent.join();
+  };
+  for (const world of ['friends', 'friends+', 'invite', 'invite+'])
+    assert.equal(joined('auto', world), '👋 Zoe and Alice joined', world);
+  for (const world of ['public', 'group', 'group+', 'group public', ''])
+    assert.equal(joined('auto', world), '👋 Zoe joined', world);
+  assert.equal(joined('all', 'public'), '👋 Zoe and Alice joined');
+  assert.equal(joined('list', 'friends'), '👋 Zoe joined');
+  assert.equal(joined('all', 'public', { joins: false }), '');
+
+  // The list fills itself; who was taken off stays off.
+  const cfg = { names: ['Alice'], skip: ['bob'] };
+  assert.deepEqual(withFriends(cfg, ['ALICE', 'Bob', 'Cat', 'cat']), ['Alice', 'Cat']);
+  assert.equal(withFriends(cfg, ['alice', 'Bob']), null);
+});
+
 // ---------------------------------------------------------------- What's new
 test("What's new: notes for every release, shown once per update", () => {
   const { CHANGELOG, whatsNew, compareVersions } = require(

@@ -4,6 +4,7 @@ import type { PillSettings } from './chatboxText';
 import type { ClubQuietConfig } from './clubs';
 import type { GamesConfig } from './games';
 import type { BubbleLook } from './bubbleLab';
+import type { SteadyLevel } from './steadyLook';
 import type { WaterConfig } from './water';
 import type { ToastLook } from './toastCard';
 import type { HotkeyId } from './hotkeys';
@@ -383,6 +384,21 @@ export interface AppSettings {
     names: string[];
     /** Also alert when they leave. */
     onLeave: boolean;
+    /** Alert when people join at all. */
+    joins?: boolean;
+    /** 'auto': everyone in friends and invite worlds, the list elsewhere. */
+    who?: 'auto' | 'all' | 'friends' | 'list';
+    /** Put people on the list who boop or invite you. */
+    autoAdd?: boolean;
+    /** Taken off the list by the player: not added again by itself. */
+    skip?: string[];
+    invites?: boolean;
+    /** They ask for an invite, or answer yours. */
+    inviteRequests?: boolean;
+    friendRequests?: boolean;
+    boops?: boolean;
+    /** Friends, and who comes online, read from VRCX on this PC. */
+    vrcx?: { enabled: boolean; online?: boolean; offline?: boolean; who?: 'all' | 'list' };
   };
 
   /** Movement sounds: VRChat's movement parameters (velocity, grounded,
@@ -625,6 +641,8 @@ export interface LivePayload {
   time: string;
   /** The chatbox text now ('' = empty). */
   preview: string;
+  /** How much of the Bubble Lab look fits with it (see steadyLook.ts). */
+  previewLevel?: SteadyLevel;
   /** When the pin on show got its turn (ms). */
   pinSince: number;
 }
@@ -742,6 +760,7 @@ export const IPC = {
   SESSIONS_CLEAR: 'sessions:clear',
   SESSIONS_UPDATED: 'sessions:updated', // pushed to renderer
   FRIEND_ALERT_TEST: 'friends:alertTest',
+  VRCX_STATUS: 'friends:vrcx',
   // ---- Movement sounds ----
   MOTION_EVENT: 'motion:event', // pushed to renderer
   MOTION_GET_STATE: 'motion:getState',
@@ -850,3 +869,9 @@ export type SttPushEvent =
   | { event: 'fatal'; message: string }
   | { event: 'stopped' }
   | { event: 'needs-privacy-accept'; message: string };
+
+/** 'closed': VRCX is there but not running, so nothing new comes in. */
+export interface VrcxStatus {
+  state: 'off' | 'missing' | 'closed' | 'on' | 'error';
+  friends: number;
+}

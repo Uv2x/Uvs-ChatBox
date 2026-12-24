@@ -300,7 +300,20 @@ const DEFAULTS: AppSettings = {
     enabled: false,
   },
   // Headset/desktop alert when someone on the list joins your instance.
-  friendAlerts: { enabled: false, names: [] as string[], onLeave: false },
+  friendAlerts: {
+    enabled: false,
+    names: [] as string[],
+    onLeave: true,
+    joins: true,
+    who: 'auto' as const,
+    autoAdd: true,
+    skip: [] as string[],
+    invites: true,
+    inviteRequests: true,
+    friendRequests: true,
+    boops: true,
+    vrcx: { enabled: false, online: true, offline: true, who: 'all' as const },
+  },
   // Sounds for walking, running, jumping… read from VRChat over OSC.
   motionSounds: {
     enabled: false,
@@ -878,6 +891,13 @@ export class SettingsStore {
       friendAlerts: {
         ...(base.friendAlerts ?? { enabled: false, names: [], onLeave: false }),
         ...(over.friendAlerts || {}),
+        vrcx: {
+          ...(base.friendAlerts?.vrcx ?? { enabled: false }),
+          ...(over.friendAlerts?.vrcx || {}),
+        },
+        // Up to 1.1.18 only the people on the list counted: who made one keeps it.
+        who:
+          over.friendAlerts?.who ?? (over.friendAlerts?.names?.length ? 'list' : ('auto' as const)),
       },
       motionSounds: {
         ...(base.motionSounds ?? {

@@ -648,6 +648,25 @@
   }
 }
 
+/* a normal window made very narrow: the buttons get the whole width */
+@media (max-width: 560px) {
+  :root[data-theme='maison']:not([data-compact='1']) .hud-maison {
+    grid-template-columns: 104px minmax(0, 1fr);
+    column-gap: 16px;
+  }
+  :root[data-theme='maison']:not([data-compact='1']) .hud-maison .hud-dial {
+    grid-row: 1;
+    width: 104px;
+    height: 104px;
+  }
+  :root[data-theme='maison']:not([data-compact='1']) .hud-dial-center {
+    padding-top: 28px;
+  }
+  :root[data-theme='maison']:not([data-compact='1']) .hud-cta {
+    grid-column: 1 / -1;
+  }
+}
+
 /* compact window (480 x 640): small dial, state + time beside it, one
    full-width button; the facts and the telemetry card step aside */
 :root[data-theme='maison'][data-compact='1'] .hud-maison {

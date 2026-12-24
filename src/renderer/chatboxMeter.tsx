@@ -4,8 +4,16 @@
 
 import type { AppSettings } from '../shared/types';
 import { fullness, type Fullness } from '../shared/pages';
+import { levelIn, type SteadyLevel } from '../shared/steadyLook';
 import { ROW_EMS } from '../shared/textWidth';
 import { useKept } from './kept';
+
+interface Props {
+  text: string;
+  settings: AppSettings;
+  /** For the live text: the level main sends it with. */
+  level?: SteadyLevel;
+}
 
 type State = '' | 'near' | 'over';
 
@@ -24,10 +32,10 @@ const left = (n: number, one: string, more = `${one}s`): string => {
   return `${free} ${free === 1 ? one : more}`;
 };
 
-export function ChatboxMeter(props: { text: string; settings: AppSettings }) {
+export function ChatboxMeter(props: Props) {
   const [open, setOpen] = useKept('bubble-map-open', false);
   if (!props.text.trim()) return null;
-  const f = fullness(props.text, props.settings);
+  const f = fullness(props.text, props.settings, levelIn(props.level, props.settings));
   const state = stateOf(f);
   return (
     <>
@@ -44,16 +52,17 @@ export function ChatboxMeter(props: { text: string; settings: AppSettings }) {
         </button>
         {f.lost > 0 && <span className="cb-meter-lost">⚠ {lostText(f)}</span>}
       </div>
-      {open && <BubbleMap text={props.text} settings={props.settings} />}
+      {open && <BubbleMap {...props} />}
     </>
   );
 }
 
-export function BubbleMap(props: { text: string; settings: AppSettings }) {
-  const f = fullness(props.text, props.settings);
+export function BubbleMap(props: Props) {
+  const f = fullness(props.text, props.settings, levelIn(props.level, props.settings));
   const state = stateOf(f);
   const rows = f.rows.slice(0, 12);
   const free = Math.max(0, f.maxLines - f.rows.length);
+  const less = f.leftOut.filter((name) => !f.gone.includes(name));
   return (
     <div className={`bmap ${state}`}>
       <ol className="bmap-rows" aria-label="Your lines, top to bottom">
@@ -78,12 +87,13 @@ export function BubbleMap(props: { text: string; settings: AppSettings }) {
           {state === 'over'
             ? `${lostText(f)}.`
             : state === 'near'
-              ? 'Nearly full, but it all fits.'
-              : `It all fits, with ${left(f.maxLines - f.lines, 'free line')}.`}
+              ? 'Nearly full, but all your words fit.'
+              : `All your words fit, with ${left(f.maxLines - f.lines, 'free line')}.`}
         </p>
-        {f.leftOut.length > 0 && (
+        {f.gone.length > 0 && <p className="bmap-say">No room left for: {f.gone.join(', ')}.</p>}
+        {less.length > 0 && (
           <p className="bmap-say">
-            Your words need the room, so there is less of: {f.leftOut.join(', ')}.
+            Smaller, or only at the start of each line, to make room: {less.join(', ')}.
           </p>
         )}
       </div>

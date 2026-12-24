@@ -55,13 +55,15 @@ const ITALIC = pair('_');
 const STRIKE = pair('~');
 
 /** Apply *bold*, _italic_, ~strike~ markers. A pair has to wrap whole words;
- *  anything else is left as typed. */
-export function applyTextEffects(input: string): string {
+ *  anything else is left as typed. `capitals`: bold and italic in capitals, to
+ *  go with small caps, which has no bold or italic letters. */
+export function applyTextEffects(input: string, capitals = false): string {
   if (!input) return input;
+  const cased = (t: string) => (capitals ? t.replace(/[a-z]/g, (c) => c.toUpperCase()) : t);
   // Order matters: bold/italic substitute into non-ASCII (so later passes
   // won't re-match them), strike adds combiners.
   return input
-    .replace(BOLD, (_, before: string, t: string) => before + toBold(t))
-    .replace(ITALIC, (_, before: string, t: string) => before + toItalic(t))
+    .replace(BOLD, (_, before: string, t: string) => before + toBold(cased(t)))
+    .replace(ITALIC, (_, before: string, t: string) => before + toItalic(cased(t)))
     .replace(STRIKE, (_, before: string, t: string) => before + toStrike(t));
 }

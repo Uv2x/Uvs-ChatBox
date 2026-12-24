@@ -1,6 +1,6 @@
 import { Client, Server } from 'node-osc';
 import { EventEmitter } from 'events';
-import { LAB_DEFAULT, dress, type BubbleLook } from '../shared/bubbleLab';
+import { LAB_DEFAULT, dress, type BubbleLook, type LookLevel } from '../shared/bubbleLab';
 import type { Socket } from 'dgram';
 import log from 'electron-log';
 import type { OscSettings, OscTelemetry, AudioStatus } from '../shared/types';
@@ -364,7 +364,14 @@ export class OscManager extends EventEmitter {
     return this.client;
   }
 
-  sendChatbox(text: string, sendImmediately: boolean, playSound: boolean): Promise<void> {
+  /** `level`: how simple the look has to be at least, to stay the same from one
+   *  live update to the next. */
+  sendChatbox(
+    text: string,
+    sendImmediately: boolean,
+    playSound: boolean,
+    level?: LookLevel,
+  ): Promise<void> {
     // Hard pause gate. Resolves immediately so callers don't deadlock
     // waiting on a promise — but no OSC packet leaves this process. The
     // user toggles this via the "Stop Everything" UI / tray menu.
@@ -387,9 +394,10 @@ export class OscManager extends EventEmitter {
     });
     // Not for VRChat's keyboard: there the words are still being edited.
     if (sendImmediately) {
-      styled = dress(styled, this.look, chatboxRoom(this.pill), this.step++).text;
+      styled = dress(styled, this.look, chatboxRoom(this.pill), this.step++, level).text;
     }
-    const msg = this.pill ? pillChatbox(styled, this.pill) : clampChatbox(styled);
+    const pill = sendImmediately ? this.pill : null;
+    const msg = pill ? pillChatbox(styled, pill) : clampChatbox(styled);
     return this.limitChatbox({ msg, sendImmediately, playSound });
   }
 

@@ -5,7 +5,16 @@
 
 import { characters } from './textWidth';
 
-export type ToastKind = 'water' | 'battery' | 'status' | 'friend' | 'recap' | 'info';
+export type ToastKind =
+  | 'water'
+  | 'battery'
+  | 'status'
+  | 'friend'
+  | 'invite'
+  | 'request'
+  | 'boop'
+  | 'recap'
+  | 'info';
 
 export interface Toast {
   kind: ToastKind;
@@ -52,6 +61,9 @@ const KINDS: Record<ToastKind, { title: string; icon: string; from: string; to: 
   battery: { title: 'Low battery', icon: '🔋', from: '#FFC070', to: '#E2533F' },
   status: { title: 'New status', icon: '💬', from: '#8BE8B4', to: '#2F9E74' },
   friend: { title: 'Friends', icon: '👋', from: '#D0B5FF', to: '#7A56E0' },
+  invite: { title: 'Invite', icon: '💌', from: '#FFB3D1', to: '#D9437F' },
+  request: { title: 'Friend request', icon: '🤝', from: '#9FE3E0', to: '#2A8F98' },
+  boop: { title: 'Boop', icon: '👉', from: '#FFD59A', to: '#E0803A' },
   recap: { title: 'Session recap', icon: '📊', from: '#FFE08A', to: '#D0922F' },
   info: { title: "Uv's Chat Box", icon: '✨', from: '#EAD5A6', to: '#A88445' },
 };

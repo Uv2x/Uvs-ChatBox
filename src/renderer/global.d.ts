@@ -3,6 +3,7 @@ import type { GameId, GamePlayed, GameResult } from '../shared/games';
 import type { HotkeyProblem } from '../shared/hotkeys';
 import type {
   AppSettings,
+  VrcxStatus,
   MediaInfo,
   BatteryStatus,
   QuestAdbState,
@@ -93,6 +94,7 @@ export interface ChatboxApi {
   }>;
   sessionsClear(): Promise<boolean>;
   onSessionsUpdated(cb: () => void): () => void;
+  vrcxStatus(): Promise<VrcxStatus>;
   friendAlertTest(): Promise<boolean>;
   // Movement sounds
   motionGetState(): Promise<import('../shared/types').MotionLive>;

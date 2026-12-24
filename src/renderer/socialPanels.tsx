@@ -2,10 +2,11 @@
 // (no VRChat account), so they work for PC VRChat — desktop or SteamVR —
 // but not for a standalone Quest.
 
-import { useEffect, useState } from 'react';
-import type { AppSettings, SessionRecap } from '../shared/types';
+import { useEffect, useRef, useState } from 'react';
+import type { AppSettings, SessionRecap, VrcxStatus } from '../shared/types';
 import { useKept } from './kept';
 import { durationText, recapSummary } from '../shared/recapText';
+import { Chips } from './bubbleLabPanel';
 import { Check, FeatGrid, FeatSection, FeatureHead, Field } from './featureLayout';
 
 type Persist = (next: AppSettings) => void;
@@ -37,7 +38,63 @@ function useSessions(): [Sessions | null, () => void] {
 // ---------- Friend Alerts --------------------------------------------------
 
 type FriendCfg = NonNullable<AppSettings['friendAlerts']>;
-const FRIEND_DEFAULT: FriendCfg = { enabled: false, names: [], onLeave: false };
+const FRIEND_DEFAULT: FriendCfg = { enabled: false, names: [], onLeave: true, who: 'auto' };
+
+const WHO = {
+  auto: 'Automatic',
+  all: 'Everyone',
+  friends: 'All my friends',
+  list: 'Only my own list',
+} as const;
+/** Without VRCX the app doesn't know all your friends. */
+const WHO_PLAIN = { auto: WHO.auto, all: WHO.all, list: WHO.list };
+const ONLINE_WHO = { all: 'All my friends', list: 'Only my own list' } as const;
+const WHO_SAYS: Record<keyof typeof WHO, string> = {
+  auto: 'Everyone in friends and invite worlds. In public and group worlds, only your friends.',
+  all: 'Everyone who comes in, in every world. A lot of alerts in a busy one.',
+  friends: 'Your friends, in every world.',
+  list: 'Only the people on your own list below, in every world.',
+};
+
+function vrcxSays(s: VrcxStatus | null): string {
+  switch (s?.state) {
+    case 'on':
+      return `🟢 Connected: ${s.friends} friends`;
+    case 'closed':
+      return s.friends
+        ? `🟡 ${s.friends} friends found. VRCX has to be running to hear who comes online. Its settings have “Start at Windows Startup” and “Minimize to Tray When Closing”.`
+        : '🟡 Looking for VRCX…';
+    case 'missing':
+      return '⚪ VRCX was not found on this PC.';
+    case 'error':
+      return '🔴 The app cannot read this version of VRCX. The other alerts still work.';
+    default:
+      return '';
+  }
+}
+
+/** How the connection to VRCX is doing, while the page is open. */
+function useVrcx(on: boolean): VrcxStatus | null {
+  const [status, setStatus] = useKept<VrcxStatus | null>('vrcx-status', null);
+  useEffect(() => {
+    if (!on) return;
+    let gone = false;
+    const look = () =>
+      void window.chatbox.vrcxStatus().then((s) => {
+        if (!gone) setStatus(s);
+      });
+    const first = window.setTimeout(look, 700);
+    const id = window.setInterval(look, 3_000);
+    return () => {
+      gone = true;
+      window.clearTimeout(first);
+      window.clearInterval(id);
+    };
+  }, [on, setStatus]);
+  return on ? status : null;
+}
+
+const lower = (names: readonly string[]) => new Set(names.map((n) => n.toLowerCase()));
 
 function parseNames(text: string): string[] {
   const seen = new Set<string>();
@@ -60,7 +117,27 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
 
   const namesKey = cfg.names.join('\n');
   const [draft, setDraft] = useState(namesKey);
-  useEffect(() => setDraft(namesKey), [namesKey]);
+  const typing = useRef(false);
+  useEffect(() => {
+    // The app adds friends by itself: not over what is being typed.
+    setDraft((old) => {
+      if (!typing.current) return namesKey;
+      const there = lower(parseNames(old));
+      const extra = parseNames(namesKey).filter((n) => !there.has(n.toLowerCase()));
+      return extra.length ? `${old.trimEnd()}\n${extra.join('\n')}` : old;
+    });
+  }, [namesKey]);
+  const saveNames = (names: string[]) => {
+    const now = lower(names);
+    const removed = cfg.names.filter((n) => !now.has(n.toLowerCase()));
+    const skip = [...(cfg.skip ?? []).filter((n) => !now.has(n.toLowerCase())), ...removed];
+    save({ names, skip });
+  };
+  const who = cfg.who ?? 'auto';
+  const vrcx = cfg.vrcx ?? { enabled: false };
+  const vrcxOn = cfg.enabled && vrcx.enabled;
+  const vrcxNow = useVrcx(vrcxOn);
+  const saveVrcx = (patch: Partial<typeof vrcx>) => save({ vrcx: { ...vrcx, ...patch } });
 
   const [sessions] = useSessions();
   const onList = new Set(cfg.names.map((n) => n.toLowerCase()));
@@ -82,60 +159,71 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
         title="Friend Alerts"
         desc={
           <>
-            Tells you when someone on your list <b>joins your instance</b> — in your headset when
-            you play in VR, otherwise as a Windows notification. Names come from VRChat&apos;s log
-            on this PC, so there&apos;s no login, but it doesn&apos;t work on a standalone Quest.
+            Tells you when friends <b>join your world</b>, invite you, boop you or want to be your
+            friend: in your headset when you play in VR, otherwise as a Windows notification. It
+            reads VRChat&apos;s log on this PC, so there&apos;s no login, but it doesn&apos;t work
+            on a standalone Quest.
           </>
         }
         toggle={{
           on: cfg.enabled,
           onChange: (enabled) => save({ enabled }),
-          title: 'Alert me when these people join',
+          title: 'Turn friend alerts on',
         }}
       />
 
       <FeatGrid>
-        <FeatSection title="People">
-          <Field label="Names, one per line — as they appear in VRChat (capitals don't matter)">
-            <textarea
-              rows={6}
-              disabled={!cfg.enabled}
-              value={draft}
-              placeholder={'Alice\nBob'}
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={() => {
-                const names = parseNames(draft);
-                if (names.join('\n') !== namesKey) save({ names });
-                else setDraft(namesKey);
-              }}
-            />
-          </Field>
-          {cfg.enabled && suggestions.length > 0 && (
-            <div>
-              <div className="small muted">
-                People in your session ({suggestions.length}) — click to add:
-              </div>
-              <div className="fa-suggest">
-                {suggestions.map((p) => (
-                  <button
-                    key={p}
-                    className="btn ghost tiny"
-                    onClick={() => save({ names: [...cfg.names, p] })}
-                  >
-                    + {p}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </FeatSection>
-
-        <FeatSection title="Options">
+        <FeatSection title="Joining and leaving">
           <Check
             disabled={!cfg.enabled}
+            checked={cfg.joins !== false}
+            onChange={(joins) => save({ joins })}
+            label="When someone joins your world"
+          />
+          <Check
+            disabled={!cfg.enabled || cfg.joins === false}
             checked={cfg.onLeave}
             onChange={(onLeave) => save({ onLeave })}
             label="Also when they leave"
+          />
+          {cfg.enabled && cfg.joins !== false && (
+            <>
+              <Chips
+                label="Tell me about"
+                names={vrcx.enabled || who === 'friends' ? WHO : WHO_PLAIN}
+                value={who}
+                onPick={(w) => save({ who: w })}
+              />
+              <p className="small muted">{WHO_SAYS[who]}</p>
+            </>
+          )}
+        </FeatSection>
+
+        <FeatSection title="Invites, boops and requests">
+          <Check
+            disabled={!cfg.enabled}
+            checked={cfg.invites !== false}
+            onChange={(invites) => save({ invites })}
+            label="Invites"
+            hint="With the name of the world"
+          />
+          <Check
+            disabled={!cfg.enabled}
+            checked={cfg.inviteRequests !== false}
+            onChange={(inviteRequests) => save({ inviteRequests })}
+            label="Someone wants to join you, or answers your invite"
+          />
+          <Check
+            disabled={!cfg.enabled}
+            checked={cfg.boops !== false}
+            onChange={(boops) => save({ boops })}
+            label="Boops"
+          />
+          <Check
+            disabled={!cfg.enabled}
+            checked={cfg.friendRequests !== false}
+            onChange={(friendRequests) => save({ friendRequests })}
+            label="Friend requests"
           />
           <div className="row">
             <button className="btn ghost" onClick={() => void runTest()}>
@@ -143,6 +231,93 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
             </button>
           </div>
           {result && <p className="small">{result}</p>}
+        </FeatSection>
+
+        <FeatSection title="Online and offline, with VRCX" wide>
+          <Check
+            disabled={!cfg.enabled}
+            checked={vrcx.enabled}
+            onChange={(enabled) => saveVrcx({ enabled })}
+            label="Connect to VRCX"
+            hint="VRCX is a separate app that knows your friends and when they come online. This app only reads those two lists on your PC. It never sees your login."
+          />
+          {vrcxOn && (
+            <p className="small" role="status">
+              {vrcxSays(vrcxNow)}
+            </p>
+          )}
+          {vrcxOn && (
+            <>
+              <Check
+                checked={vrcx.online !== false}
+                onChange={(online) => saveVrcx({ online })}
+                label="When a friend comes online"
+              />
+              <Check
+                checked={vrcx.offline !== false}
+                onChange={(offline) => saveVrcx({ offline })}
+                label="When a friend goes offline"
+              />
+              <Chips
+                label="Tell me about"
+                names={ONLINE_WHO}
+                value={vrcx.who ?? 'all'}
+                onPick={(w) => saveVrcx({ who: w })}
+              />
+            </>
+          )}
+        </FeatSection>
+
+        <FeatSection title={`My own list${cfg.names.length ? ` (${cfg.names.length})` : ''}`} wide>
+          <Check
+            disabled={!cfg.enabled}
+            checked={cfg.autoAdd !== false}
+            onChange={(autoAdd) => save({ autoAdd })}
+            label="Add friends by themselves"
+            hint="Whoever boops you, invites you or asks for an invite is put on the list."
+          />
+          <Field label="One name per line, as in VRChat. You can paste a whole list at once.">
+            <textarea
+              rows={6}
+              disabled={!cfg.enabled}
+              value={draft}
+              placeholder={'Alice\nBob'}
+              onFocus={() => (typing.current = true)}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => {
+                typing.current = false;
+                const names = parseNames(draft);
+                if (names.join('\n') !== namesKey) saveNames(names);
+                else setDraft(namesKey);
+              }}
+            />
+          </Field>
+          {cfg.enabled && suggestions.length > 0 && (
+            <div>
+              <div className="row between">
+                <span className="small muted">
+                  People in your session ({suggestions.length}). Click to add:
+                </span>
+                <button
+                  className="btn ghost tiny"
+                  onClick={() => saveNames([...cfg.names, ...suggestions])}
+                >
+                  Add all
+                </button>
+              </div>
+              <div className="fa-suggest">
+                {suggestions.map((p) => (
+                  <button
+                    key={p}
+                    className="btn ghost tiny"
+                    onClick={() => saveNames([...cfg.names, p])}
+                  >
+                    + {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </FeatSection>
       </FeatGrid>
     </div>

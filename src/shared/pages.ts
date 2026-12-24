@@ -6,13 +6,23 @@ import {
   chatboxRoom,
   clampChatbox,
   countLines,
+  effectChatbox,
   pillChatbox,
   pillWay,
   styleChatbox,
+  PILL_ENDINGS,
+  type ChatboxStyle,
   type PillSettings,
 } from './chatboxText';
-import { applyTextEffects } from './textEffects';
-import { dress, frameSpare, labConfig, type Dressed, type BubbleLook } from './bubbleLab';
+import {
+  dress,
+  labConfig,
+  labIsPlain,
+  labMoves,
+  type BubbleLook,
+  type Dressed,
+  type LookLevel,
+} from './bubbleLab';
 import { characters } from './textWidth';
 
 /** The settings that decide how much fits. */
@@ -26,20 +36,29 @@ export interface ChatboxLook {
 /** The longest message the window lets you type: about 8 pages. */
 export const MESSAGE_MAX_LEN = 1000;
 
-const styled = (text: string, look: ChatboxLook): string =>
-  styleChatbox(text, {
-    font: look.chatboxFont,
-    markdown: look.chatboxMarkdown,
-    caps: look.bubbleLook?.caps,
-  });
+const styleOf = (look: ChatboxLook): ChatboxStyle => ({
+  font: look.chatboxFont,
+  markdown: look.chatboxMarkdown,
+  caps: look.bubbleLook?.caps,
+});
+const styled = (text: string, look: ChatboxLook): string => styleChatbox(text, styleOf(look));
 
-/** The message as it looks in VRChat, with Bubble Lab's styles. */
-export function dressed(text: string, look: ChatboxLook, step = 0): Dressed {
+/** The message as it looks in VRChat, with Bubble Lab's styles. `spare`: room
+ *  to leave free. */
+export function dressed(
+  text: string,
+  look: ChatboxLook,
+  step = 0,
+  from?: LookLevel,
+  spare = 0,
+): Dressed {
+  const room = chatboxRoom(pillWay(look.pill));
   return dress(
     styled(text, look),
     labConfig(look.bubbleLook),
-    chatboxRoom(pillWay(look.pill)),
+    { ...room, units: room.units - spare },
     step,
+    from,
   );
 }
 
@@ -48,7 +67,30 @@ function fits(text: string, look: ChatboxLook, spare = 0): boolean {
   return countLines(text) <= room.lines && styled(text, look).length + spare <= room.units;
 }
 
-function pack(text: string, look: ChatboxLook, spare: number): string[] {
+/** What moves can take a few characters more at one step than at another. */
+export const lookSteps = (cfg: BubbleLook): readonly number[] => (labMoves(cfg) ? [0, 1, 2] : [0]);
+
+/** Does the text keep its frame, its place and its letter styles? Not counting
+ *  what even a short text has no room for. `whole`: with all of the frame. */
+function keepsLook(look: ChatboxLook, whole: boolean): (text: string) => boolean {
+  const cfg = labConfig(look.bubbleLook);
+  const room = chatboxRoom(pillWay(look.pill));
+  const steps = lookSteps(cfg);
+  const lost = (d: Dressed) =>
+    whole && d.leftOut.includes('part of the frame') ? [...d.gone, 'part of the frame'] : d.gone;
+  const never = new Set(lost(dressed('word '.repeat(8).trim(), look)));
+  return (text) =>
+    steps.every((step) => {
+      const d = dressed(text, look, step);
+      return (
+        d.text.length <= room.units &&
+        d.rows.length <= room.lines &&
+        lost(d).every((name) => never.has(name))
+      );
+    });
+}
+
+function pack(text: string, fits: (page: string) => boolean): string[] {
   const pages: string[] = [];
   let page = '';
   const turn = () => {
@@ -57,19 +99,19 @@ function pack(text: string, look: ChatboxLook, spare: number): string[] {
   };
   // Each word with the space or line break before it.
   for (const part of text.match(/\s*\S+/g) ?? []) {
-    if (fits(page + part, look, spare)) {
+    if (fits(page + part)) {
       page += part;
       continue;
     }
     const word = part.trimStart();
-    if (fits(word, look, spare)) {
+    if (fits(word)) {
       turn();
       page = word;
       continue;
     }
     // Longer than a whole page (a link, or a language without spaces).
     for (const ch of characters(part)) {
-      if (!fits(page + ch, look, spare)) turn();
+      if (!fits(page + ch)) turn();
       if (page || ch.trim()) page += ch;
     }
   }
@@ -77,19 +119,54 @@ function pack(text: string, look: ChatboxLook, spare: number): string[] {
   return pages;
 }
 
+const pagesMade = new Map<string, string[]>();
+
 /** The message as it will be shown: itself when it fits, otherwise pages that
- *  end in "(1/3)". */
+ *  end in "(1/3)". With a look on, a message also gets pages when it would lose
+ *  that look, unless the player would rather keep it in one piece. */
 export function pagesFor(message: string, look: ChatboxLook): string[] {
-  if (fits(message, look)) return [message];
+  const { chatboxFont, chatboxMarkdown, pill, bubbleLook } = look;
+  const key = JSON.stringify([message, chatboxFont, chatboxMarkdown, pill, bubbleLook]);
+  // Asked for all pins at every update.
+  let pages = pagesMade.get(key);
+  if (!pages) {
+    if (pagesMade.size >= 100) pagesMade.clear();
+    pages = makePages(message, look);
+    pagesMade.set(key, pages);
+  }
+  return [...pages];
+}
+
+function makePages(message: string, look: ChatboxLook): string[] {
+  const cfg = labConfig(look.bubbleLook);
+  const plain = labIsPlain(cfg);
+  const keeps = plain ? () => true : keepsLook(look, false);
+  const keepsAll = plain ? () => true : keepsLook(look, true);
+  const whole = (text: string) => fits(text, look) && (cfg.full === 'words' || keeps(text));
+  if (whole(message)) return [message];
   // Effects first: *bold* can start on one page and end on the next.
-  const text = (look.chatboxMarkdown ? applyTextEffects(message) : message).trim();
-  if (fits(text, look)) return [text];
-  const spare = frameSpare(labConfig(look.bubbleLook));
-  const width = (n: number) => styled(` (${n}/${n})`, look).length + spare;
-  let pages = pack(text, look, width(9));
-  if (pages.length > 9) pages = pack(text, look, width(99));
+  const text = effectChatbox(message, styleOf(look)).trim();
+  if (whole(text)) return [text];
+  const packed = (n: number, most = Infinity) =>
+    pack(text, (page) => {
+      const numbered = `${page} (${n}/${n})`;
+      return page.length <= most && fits(numbered, look) && keepsAll(numbered);
+    });
+  let pages = packed(9);
+  if (pages.length > 9) pages = packed(99);
+  // Two words on the last page look lost, and a full page has the least room
+  // for its look.
+  if (!plain && pages.length > 1 && pages.length <= 3) {
+    const even = Math.ceil(text.length / pages.length);
+    for (const most of [even + 4, even + 12, even + 24]) {
+      const same = packed(9, most);
+      if (same.length > pages.length) continue;
+      pages = same;
+      break;
+    }
+  }
   if (pages.length < 2) return pages.length ? pages : [text];
-  return pages.map((p, i) => `${p} (${i + 1}/${pages.length})`);
+  return pages.map((page, i) => `${page} (${i + 1}/${pages.length})`);
 }
 
 /** How long a page stays up: long enough to read it. */
@@ -141,20 +218,25 @@ export interface Fullness {
   rows: Dressed['rows'];
   /** Styles that didn't fit next to the words. */
   leftOut: string[];
+  /** The ones of those that are not there at all. */
+  gone: string[];
 }
 
 /** How full the chatbox is with this text, counted the way VRChat does. */
-export function fullness(text: string, look: ChatboxLook): Fullness {
+export function fullness(text: string, look: ChatboxLook, from?: LookLevel): Fullness {
   const way = pillWay(look.pill);
   const room = chatboxRoom(way);
   const out = styled(text, look);
-  const sent = (way ? pillChatbox(out, way) : clampChatbox(out)).split('\n');
+  // Without the pill's ending: that isn't a line of the message.
+  const cut = way ? pillChatbox(out, way).slice(0, -PILL_ENDINGS[way].length) : clampChatbox(out);
+  const sent = cut.split('\n');
   const lines = text ? out.split('\n') : [];
   const whole = lines.findIndex((l, i) => sent[i]?.trimEnd() !== l.trimEnd());
-  const look2 = dressed(text, look);
+  const look2 = dressed(text, look, 0, from);
   return {
     rows: text ? look2.rows : [],
     leftOut: look2.leftOut,
+    gone: look2.gone,
     units: look2.text.length,
     maxUnits: room.units,
     lines: text ? look2.rows.length : 0,

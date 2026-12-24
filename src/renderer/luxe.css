@@ -2028,6 +2028,12 @@ input[type='checkbox']:disabled {
 .games-row {
   flex-wrap: wrap;
 }
+/* The smallest window: the page's name needs the room of the mic badge. */
+@media (max-width: 440px) {
+  .top-right > :not(.live-badge):not(.ext-badge) {
+    display: none;
+  }
+}
 .game-result {
   font-size: 16px;
   line-height: 1.5;

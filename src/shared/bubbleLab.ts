@@ -7,7 +7,8 @@
 // by the last thing drawn.
 //
 // All of it costs characters. The words come first: what doesn't fit in
-// VRChat's limits is left out, one style after the other.
+// VRChat's limits is left out, one style after the other. steadyLook.ts keeps
+// that the same from one live update to the next.
 
 import { FRAMES, OWN_PLACES, ownEmoji, ownFrame, type Frame, type FrameId } from './frames';
 import { FILLER, FILLER_EMS, HAIR, ROW_EMS, THIN, THIN_EMS, characters, ems } from './textWidth';
@@ -23,7 +24,7 @@ const DIVIDER_LINE = {
   dashed: 'Stitches',
   wavy: 'Waves',
 } as const;
-const APPLY = {
+const COVERS = {
   all: 'Every line',
   first: 'Just the top one',
   rest: 'All but the top one',
@@ -47,6 +48,7 @@ const GLITCH = {
   flicker: 'Bad signal',
 } as const;
 const SPACING = { normal: 'Close', wide: 'Apart', wider: 'Far apart' } as const;
+const FULL = { look: 'Keep the look', words: 'Keep every word' } as const;
 const CAPS = {
   typed: 'As typed',
   upper: 'SHOUT',
@@ -61,7 +63,9 @@ export const LAB_CHOICES = {
   space: SPACE,
   divider: DIVIDER,
   dividerLine: DIVIDER_LINE,
-  apply: APPLY,
+  // Called `apply` in 1.1.18. Some outfits set that to the top line without
+  // saying so, so what was saved then is not used any more.
+  covers: COVERS,
   bold: BOLD,
   underline: UNDER,
   overline: OVER,
@@ -69,6 +73,7 @@ export const LAB_CHOICES = {
   glitch: GLITCH,
   spacing: SPACING,
   caps: CAPS,
+  full: FULL,
   emojiPlace: OWN_PLACES,
 } as const;
 
@@ -88,7 +93,7 @@ export const LAB_DEFAULT: BubbleLook = {
   space: 'none',
   divider: 'off',
   dividerLine: 'thin',
-  apply: 'all',
+  covers: 'all',
   bold: 'off',
   underline: 'off',
   overline: 'off',
@@ -96,6 +101,7 @@ export const LAB_DEFAULT: BubbleLook = {
   glitch: 'off',
   spacing: 'normal',
   caps: 'typed',
+  full: 'look',
   pair: true,
   frame: 'none',
   emoji: '🫧',
@@ -129,15 +135,15 @@ export const LAB_OUTFITS: ReadonlyArray<{ name: string; look: Partial<BubbleLook
   { name: 'Bare', look: {} },
   {
     name: 'Marquee',
-    look: { bold: 'extra', apply: 'first', divider: 'first', dividerLine: 'double' },
+    look: { bold: 'extra', divider: 'first', dividerLine: 'double' },
   },
-  { name: 'Front row', look: { frame: 'equalizer', bold: 'bold', apply: 'first' } },
-  { name: 'Megaphone', look: { caps: 'upper', bold: 'extra', overline: 'thick', apply: 'first' } },
+  { name: 'Front row', look: { frame: 'equalizer', bold: 'bold' } },
+  { name: 'Megaphone', look: { caps: 'upper', bold: 'extra', overline: 'thick' } },
   { name: 'Daydream', look: { caps: 'lower', spacing: 'wide', frame: 'bubbles' } },
   { name: 'Game over', look: { caps: 'upper', frame: 'double', glitch: 'light' } },
-  { name: 'Notebook', look: { align: 'left', underline: 'thin', apply: 'first' } },
-  { name: 'Take it back', look: { strike: 'thick', apply: 'first' } },
-  { name: 'Seasick', look: { underline: 'wavy', overline: 'wavy', apply: 'first' } },
+  { name: 'Notebook', look: { align: 'left', underline: 'thin' } },
+  { name: 'Take it back', look: { strike: 'thick' } },
+  { name: 'Seasick', look: { underline: 'wavy', overline: 'wavy' } },
   { name: 'Bad signal', look: { glitch: 'flicker' } },
   { name: 'Cockpit', look: { align: 'spread', divider: 'first', dividerLine: 'dashed' } },
   { name: '3 AM', look: { frame: 'night', caps: 'lower' } },
@@ -154,7 +160,6 @@ export function surprise(random: () => number = Math.random): BubbleLook {
     ...LAB_DEFAULT,
     frame: pick(frames, 'round'),
     bold: pick(['off', 'bold', 'extra'], 'off'),
-    apply: pick(['all', 'first'], 'all'),
     caps: pick(['typed', 'typed', 'upper', 'lower', 'title'], 'typed'),
     underline: pick(['off', 'off', 'thin', 'wavy'], 'off'),
     glitch: pick(['off', 'off', 'off', 'light'], 'off'),
@@ -180,13 +185,20 @@ export function applyCaps(text: string, caps: BubbleLook['caps']): string {
   return out;
 }
 
+/** The space, and the wide one of the wide letters. Splits into words with the
+ *  spaces in between. */
+const SPACES = /([ \u3000])/;
+
 function spaceOut(line: string, spacing: BubbleLook['spacing']): string {
   if (spacing === 'normal') return line;
   const gap = spacing === 'wide' ? THIN : ' ';
   return line
-    .split(' ')
-    .map((word) => characters(word).join(gap))
-    .join(spacing === 'wide' ? ' ' + THIN : ' ' + THIN + ' ');
+    .split(SPACES)
+    .map((t, i) => {
+      if (i % 2 === 0) return characters(t).join(gap);
+      return spacing === 'wide' ? t + THIN : t + THIN + t;
+    })
+    .join('');
 }
 
 /** Break a line where VRChat would, so each row can be styled by itself. */
@@ -194,10 +206,20 @@ function rowsOf(line: string, max: number, spacing: BubbleLook['spacing']): stri
   const rows: string[] = [];
   let row = '';
   const wide = (t: string) => ems(spaceOut(t, spacing)) > max;
-  for (const word of line.split(' ')) {
-    const next = row ? `${row} ${word}` : word;
+  const parts = line.split(SPACES);
+  for (let i = 0; i < parts.length; i += 2) {
+    const word = parts[i] ?? '';
+    const gap = parts[i - 1] ?? '';
+    const next = row ? row + gap + word : word;
     if (!wide(next)) {
       row = next;
+      continue;
+    }
+    // A dash between two names goes along with the second one.
+    const [, before, sign] = /^(.*\S)[ \u3000]([-–—－|｜•·~])$/u.exec(row) ?? [];
+    if (before && sign && !wide(sign + gap + word)) {
+      rows.push(before);
+      row = sign + gap + word;
       continue;
     }
     if (row) rows.push(row);
@@ -215,12 +237,17 @@ function rowsOf(line: string, max: number, spacing: BubbleLook['spacing']): stri
   return rows.map((r) => spaceOut(r.trimEnd(), spacing));
 }
 
-/** Empty room of about this width. */
-function fill(width: number, exact: boolean): string {
-  if (width < FILLER_EMS / 2) return '';
-  if (!exact) return FILLER.repeat(Math.round(width / FILLER_EMS));
-  const n = Math.max(1, Math.floor(width / FILLER_EMS));
-  const thin = Math.max(0, Math.round((width - n * FILLER_EMS) / THIN_EMS));
+/** Empty room of about this width, never more than `most`: the row would wrap. */
+function fill(width: number, exact: boolean, most: number): string {
+  if (width < FILLER_EMS / 2 || most < FILLER_EMS) return '';
+  const fitting = Math.floor(most / FILLER_EMS);
+  if (!exact) return FILLER.repeat(Math.min(fitting, Math.round(width / FILLER_EMS)));
+  const n = Math.max(1, Math.floor(Math.min(width, most) / FILLER_EMS));
+  const rest = Math.max(0, width - n * FILLER_EMS);
+  const thin = Math.min(
+    Math.round(rest / THIN_EMS),
+    Math.floor((most - n * FILLER_EMS) / THIN_EMS + 1e-6),
+  );
   // The filler comes last: spaces at the end of a row don't count.
   return THIN.repeat(thin) + FILLER.repeat(n);
 }
@@ -258,6 +285,9 @@ const deco = (text: string): Row => ({
 const show = (r: Row): string => [...r.layers, r.before + r.text + r.after].join('\r');
 const join = (rows: readonly Row[]): string => rows.map(show).join('\n');
 
+/** " | " between two texts, also with wide letters or gaps between them. */
+const BOTH_SIDES = /(?<=\S)\s+[|｜]\s+(?=\S)/u;
+
 /** The rows without any drawn-on layer. */
 function build(text: string, s: BubbleLook, small: boolean, exact: boolean, step: number): Row[] {
   const frame = frameOf(s);
@@ -280,7 +310,7 @@ function build(text: string, s: BubbleLook, small: boolean, exact: boolean, step
     for (const g of groups) {
       if (align(g.first) !== 'spread') continue;
       for (const r of g.rows) {
-        const parts = r.parts[0]?.split(' | ') ?? [];
+        const parts = r.parts[0]?.split(BOTH_SIDES) ?? [];
         if (parts.length === 2 && width(parts) <= max) r.parts = parts;
       }
     }
@@ -314,12 +344,13 @@ function build(text: string, s: BubbleLook, small: boolean, exact: boolean, step
       const how = align(g.first);
       const row: Row = { ...deco(''), first: g.first, words: r.parts.join('').trim() !== '' };
       const room = widest - width(r.parts);
+      const most = max - width(r.parts);
       if (r.parts.length > 1) {
-        row.text = r.parts.join(fill(room + GAP, exact) || FILLER);
+        row.text = r.parts.join(fill(room + GAP, exact, most + GAP) || FILLER);
       } else {
         row.text = r.parts[0] ?? '';
-        if (how === 'right') row.before = fill(room, exact);
-        else if (how !== 'center') row.after = fill(room, exact);
+        if (how === 'right') row.before = fill(room, exact, most);
+        else if (how !== 'center') row.after = fill(room, exact, most);
       }
       // Room at the sides: the widest row decides how wide the bubble is.
       if (pad && (how !== 'center' || room < 0.01)) {
@@ -361,6 +392,8 @@ function lineLayer(row: Row, ch: string): string {
 
 interface Layer {
   name: string;
+  /** Makes another layer stronger. The first to go when it gets full. */
+  extra?: boolean;
   draw: (row: Row) => string;
 }
 
@@ -379,12 +412,18 @@ function noisy(text: string, step: number): string {
     .join('');
 }
 
-/** The words again, a bit to the right. Never so far that the row wraps. */
+/** The words again, a bit to the right. In a full row the last letters are left
+ *  out, or it would wrap. */
 const ghost =
   (shift: string, change: (text: string) => string = (t) => t) =>
   (r: Row): string => {
-    const all = r.before + shift + change(r.text);
-    return ems(all) <= ROW_EMS ? all : r.before + r.text;
+    const start = r.before + shift;
+    const letters = characters(change(r.text));
+    const least = Math.min(LEAST, letters.length);
+    let width = ems(start) + letters.reduce((w, ch) => w + ems(ch), 0);
+    while (letters.length > least && width > ROW_EMS) width -= ems(letters.pop() ?? '');
+    // A short text at the right edge.
+    return width > ROW_EMS ? r.before + r.text : start + letters.join('');
   };
 
 /** The double images of each glitch, the most important one first. */
@@ -409,12 +448,36 @@ function glitchOf(glitch: BubbleLook['glitch'], step: number): Layer['draw'][] {
   }
 }
 
+/** How much of the text a layer is on. A number: this many characters at the
+ *  start of each row. */
+type Cover = 'all' | number | 'off';
+
+/** In a full bubble a style covers less of each row, but stays on all of them:
+ *  on some rows only it looks like a mistake. */
+const LESS = [14, 10, 6, 4];
+const LEAST = 4;
+
+/** The start of a row, up to the end of a word when one ends in time. All layers
+ *  start at the same spot, so it lies on top of the same letters. */
+function startOf(text: string, letters: number): string {
+  // An emoji in front doesn't count: it would leave nothing for the words.
+  const max = letters + Math.min(6, text.search(/[\p{L}\p{N}]|$/u));
+  if (text.length <= max) return text;
+  let out = '';
+  for (const ch of characters(text)) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  const space = text[out.length] === ' ' ? -1 : out.lastIndexOf(' ');
+  return (space > max / 2 ? out.slice(0, space) : out).replace(/[\s\u3164]+$/u, '');
+}
+
 /** The chosen layers, the most important one first. */
 function layersOf(s: BubbleLook, step: number): Layer[] {
-  const again = (shift: string) => (r: Row) => r.before + shift + r.text;
+  const again = (r: Row) => r.before + r.text;
   const out: Layer[] = [];
   if (s.bold !== 'off') {
-    out.push({ name: 'heavy letters', draw: again(s.bold === 'wide' ? HAIR : '') });
+    out.push({ name: 'heavy letters', draw: s.bold === 'wide' ? ghost(HAIR) : again });
   }
   if (s.underline !== 'off') {
     const ch = LINES.underline[s.underline];
@@ -429,9 +492,9 @@ function layersOf(s: BubbleLook, step: number): Layer[] {
     out.push({ name: 'line over', draw: (r) => lineLayer(r, ch) });
   }
   glitchOf(s.glitch, step).forEach((draw, i) =>
-    out.push({ name: i ? 'the third image' : 'glitch', draw }),
+    out.push(i ? { name: 'the third image', extra: true, draw } : { name: 'glitch', draw }),
   );
-  if (s.bold === 'extra') out.push({ name: 'heavier letters', draw: again('') });
+  if (s.bold === 'extra') out.push({ name: 'heavier letters', extra: true, draw: again });
   return out;
 }
 
@@ -442,32 +505,25 @@ export interface Dressed {
   text: string;
   /** Each row as people see it, and how wide it is in ems. */
   rows: Array<{ text: string; ems: number }>;
-  /** Styles that are missing or only on some lines, because the words need the
+  /** Styles that are missing or only partly there, because the words need the
    *  room. */
   leftOut: string[];
+  /** The ones of those that are not there at all. */
+  gone: string[];
+  level: LookLevel;
 }
 
 const plainRows = (text: string): Dressed['rows'] =>
   text.split('\n').map((t) => ({ text: t, ems: ems(t) }));
 
-/** Room to keep free on each page of a long message, so the frame still fits. */
-export function frameSpare(s: BubbleLook): number {
-  const f = frameOf(s);
-  const length = (part: string | undefined) => (part === undefined ? 0 : part.length + 1);
-  const left = f.side?.(0);
-  const sides = length(left) + length(f.right?.(0) ?? left);
-  // The widest edge there is, and a page takes about five rows.
-  const edges = length(f.top?.(ROW_EMS - 2, 0)) + length(f.bottom?.(ROW_EMS - 2, 0));
-  return Math.min(70, edges + sides * 5);
-}
-
 /** These alone change nothing here: capitals are set before this, the others
  *  only say how or where a style is used. */
 const NOT_A_STYLE: ReadonlyArray<keyof BubbleLook> = [
   'caps',
-  'apply',
+  'covers',
   'dividerLine',
   'pair',
+  'full',
   'emoji',
   'emojiPlace',
 ];
@@ -482,69 +538,181 @@ export function labIsPlain(s: BubbleLook): boolean {
 export const labMoves = (s: BubbleLook): boolean =>
   s.glitch === 'flicker' || frameOf(s).moves === true;
 
-/** The text with everything that fits. `step` counts up for
- *  what moves. */
+/** How much of the look was dropped to make room: steps of simplifying the
+ *  shape, and of leaving out what is drawn on the letters. */
+export interface LookLevel {
+  base: number;
+  layers: number;
+}
+
+/** The text with everything that fits. `step` counts up for what moves. `from`
+ *  starts with a look that is already that much simpler, so that texts of
+ *  different length look the same. */
 export function dress(
   text: string,
   chosen: BubbleLook,
   room: { units: number; lines: number },
   step = 0,
+  from: LookLevel = { base: 0, layers: 0 },
 ): Dressed {
-  if (!text.trim() || labIsPlain(chosen)) return { text, rows: plainRows(text), leftOut: [] };
-  const leftOut: string[] = [];
+  if (!text.trim() || labIsPlain(chosen)) {
+    return { text, rows: plainRows(text), leftOut: [], gone: [], level: { base: 0, layers: 0 } };
+  }
   let s = chosen;
   let small = false;
   let exact = true;
-  const drops: Array<[string, boolean, () => void]> = [
-    ['room at the sides', s.space !== 'none', () => (s = { ...s, space: 'none' })],
-    ['', s.align !== 'center' || s.firstLine !== 'same', () => (exact = false)],
-    ['gaps between letters', s.spacing !== 'normal', () => (s = { ...s, spacing: 'normal' })],
-    ['part of the frame', s.frame !== 'none' || s.divider !== 'off', () => (small = true)],
-    ['cut line', s.divider !== 'off', () => (s = { ...s, divider: 'off' })],
-    [
-      'left / right',
-      s.align !== 'center' || s.firstLine !== 'same',
-      () => (s = { ...s, align: 'center', firstLine: 'same' }),
-    ],
-    ['frame', s.frame !== 'none', () => (s = { ...s, frame: 'none' })],
+  let gone: string[] = [];
+  let less: string[] = [];
+  const moved = s.align !== 'center' || s.firstLine !== 'same';
+  const { top, bottom } = frameOf(s);
+  const edges = top !== undefined || bottom !== undefined;
+  // Which of these there are depends on the look only, never on the text: a
+  // level has to mean the same for all texts. The `soft` ones also go when that
+  // makes room for the letters.
+  const steps: Array<{ soft: boolean; inUse: boolean; drop: () => void }> = [
+    {
+      soft: true,
+      inUse: s.space !== 'none',
+      drop: () => {
+        s = { ...s, space: 'none' };
+        less.push('room at the sides');
+      },
+    },
+    { soft: true, inUse: moved, drop: () => (exact = false) },
+    {
+      soft: true,
+      inUse: s.spacing !== 'normal',
+      drop: () => {
+        s = { ...s, spacing: 'normal' };
+        less.push('gaps between letters');
+      },
+    },
+    {
+      soft: true,
+      inUse: edges || s.divider !== 'off',
+      drop: () => {
+        small = true;
+        less.push(edges ? 'part of the frame' : 'part of the cut line');
+      },
+    },
+    {
+      soft: true,
+      inUse: s.divider !== 'off',
+      drop: () => {
+        s = { ...s, divider: 'off' };
+        less = less.filter((name) => name !== 'part of the cut line');
+        less.push('cut line');
+      },
+    },
+    {
+      soft: false,
+      inUse: moved,
+      drop: () => {
+        s = { ...s, align: 'center', firstLine: 'same' };
+        gone.push('left / right');
+      },
+    },
+    {
+      soft: false,
+      inUse: s.frame !== 'none',
+      drop: () => {
+        s = { ...s, frame: 'none' };
+        less = less.filter((name) => name !== 'part of the frame');
+        gone.push('frame');
+      },
+    },
   ];
+  const drops = steps.filter((d) => d.inUse);
+  let base = 0;
+  const simpler = () => drops[base++]?.drop();
   const fits = (rows: Row[]) => join(rows).length <= room.units && rows.length <= room.lines;
+  while (base < Math.min(from.base, drops.length)) simpler();
   let rows = build(text, s, small, exact, step);
-  for (const [name, inUse, drop] of drops) {
-    if (fits(rows)) break;
-    if (!inUse) continue;
-    drop();
-    if (name) leftOut.push(name);
+  while (!fits(rows) && base < drops.length) {
+    simpler();
     rows = build(text, s, small, exact, step);
   }
-  if (leftOut.includes('frame')) leftOut.splice(leftOut.indexOf('part of the frame'), 1);
+
   const layers = layersOf(s, step);
-  // Even the bare words don't fit once they are on rows: leave them alone.
-  if (!fits(rows)) {
-    return { text, rows: plainRows(text), leftOut: [...leftOut, ...layers.map((l) => l.name)] };
+  const wanted = (row: Row): boolean =>
+    row.words && (s.covers === 'all' || row.first === (s.covers === 'first'));
+  const drawn = (row: Row, i: number, cover: Cover): string | null => {
+    if (!wanted(row) || cover === 'off') return null;
+    const part = typeof cover === 'number' ? { ...row, text: startOf(row.text, cover) } : row;
+    return layers[i]?.draw(part) ?? null;
+  };
+  /** How long it gets with this much of each layer. */
+  const units = (covers: readonly Cover[]) =>
+    rows.reduce(
+      (sum, row) =>
+        covers.reduce<number>((n, cover, i) => n + (drawn(row, i, cover)?.length ?? -1) + 1, sum),
+      join(rows).length,
+    );
+
+  // All styles get smaller together before one of them goes.
+  const last = layers.map((_, i) => i).reverse();
+  const main = last.filter((i) => !layers[i]?.extra);
+  const cuts: Array<{ i: number; cover: Cover }> = [
+    ...last.filter((i) => layers[i]?.extra).map((i) => ({ i, cover: 'off' as const })),
+    ...LESS.flatMap((cover) => main.map((i) => ({ i, cover }))),
+    ...main.map((i) => ({ i, cover: 'off' as const })),
+  ];
+  // No room for even a bit of each style on the letters: a simpler shape first.
+  // Not for a style that is off already to look like the texts before.
+  const off = new Set(cuts.slice(0, from.layers).flatMap((c) => (c.cover === 'off' ? [c.i] : [])));
+  const least = layers.map((l, i): Cover => (l.extra || off.has(i) ? 'off' : LEAST));
+  if (fits(rows) && units(least) > room.units) {
+    const before = { s, small, exact, base, rows, gone, less: [...less] };
+    let made = false;
+    while (!made && drops[base]?.soft) {
+      simpler();
+      rows = build(text, s, small, exact, step);
+      made = fits(rows) && units(least) <= room.units;
+    }
+    if (!made) ({ s, small, exact, base, rows, gone, less } = before);
   }
 
-  let used = join(rows).length;
-  for (const layer of layers) {
-    let missed = false;
-    for (const row of rows) {
-      if (!row.words || (s.apply !== 'all' && row.first !== (s.apply === 'first'))) continue;
-      const drawn = layer.draw(row);
-      if (used + drawn.length + 1 > room.units) {
-        missed = true;
-        continue;
-      }
-      row.layers.unshift(drawn);
-      used += drawn.length + 1;
-    }
-    if (missed) leftOut.push(layer.name);
+  // Even the bare words don't fit once they are on rows: leave them alone.
+  if (!fits(rows)) {
+    for (const l of layers) (l.extra ? less : gone).push(l.name);
+    return {
+      text,
+      rows: plainRows(text),
+      leftOut: [...less, ...gone],
+      gone,
+      level: { base, layers: cuts.length },
+    };
   }
+
+  const on = layers.map((): Cover => 'all');
+  let cut = 0;
+  while (cut < cuts.length && (cut < from.layers || units(on) > room.units)) {
+    const { i, cover } = cuts[cut++]!;
+    on[i] = cover;
+  }
+  layers.forEach((layer, i) => {
+    const cover = on[i] ?? 'off';
+    if (cover === 'off') {
+      if (rows.some(wanted)) (layer.extra ? less : gone).push(layer.name);
+    } else if (
+      typeof cover === 'number' &&
+      rows.some((r) => wanted(r) && startOf(r.text, cover).length < r.text.length)
+    ) {
+      less.push(layer.name);
+    }
+  });
+  const kept = rows.map((row) => on.map((cover, i) => drawn(row, i, cover)));
+  rows.forEach((row, r) => {
+    for (const d of kept[r] ?? []) if (d !== null) row.layers.unshift(d);
+  });
   return {
     text: join(rows),
     rows: rows.map((r) => {
       const t = r.before + r.text + r.after;
       return { text: t, ems: ems(t) };
     }),
-    leftOut,
+    leftOut: [...less, ...gone],
+    gone,
+    level: { base, layers: cut },
   };
 }

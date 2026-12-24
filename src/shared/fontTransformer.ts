@@ -43,16 +43,25 @@ const SMALL_CAPS: Record<string, string> = {
   z: 'ᴢ',
 };
 
+/** é as É, so it stands between small capitals like one of them. */
+function accented(ch: string): string {
+  if (!/^[a-z]\p{M}+$/u.test(ch.normalize('NFD'))) return ch;
+  const capital = ch.toUpperCase();
+  return capital.length === ch.length ? capital : ch;
+}
+
 /** Apply a font style transform. Pass-through for plain.
- *  Spaces, punctuation, emoji, and any non-ASCII pass through unchanged. */
-export function transformFont(input: string, style: FontStyle): string {
+ *  Spaces, punctuation, emoji, and most non-ASCII pass through unchanged.
+ *  `capitals`: with small caps, keep the capitals big. */
+export function transformFont(input: string, style: FontStyle, capitals = false): string {
   if (!input || style === 'plain') return input;
 
   if (style === 'small-caps') {
     return Array.from(input)
       .map((ch) => {
         const lower = ch.toLowerCase();
-        return SMALL_CAPS[lower] ?? ch;
+        if (capitals && ch !== lower) return ch;
+        return SMALL_CAPS[lower] ?? accented(ch);
       })
       .join('');
   }

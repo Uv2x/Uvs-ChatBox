@@ -144,6 +144,7 @@ test('how full the chatbox is, counted like VRChat', () => {
       { text: 'yo', ems: 1.115 },
     ],
     leftOut: [],
+    gone: [],
   });
   assert.equal(fullness('*hi*', LOOKS.effects).units, 4);
   assert.equal(fullness('x'.repeat(150), {}).lost, 1);
@@ -219,7 +220,8 @@ test('an unpinned long message sends its first page and hands over the rest', as
   settings.osc.sendImmediately = false;
   await engine.run({ kind: 'sendText', text: WORDS });
   assert.equal(sent[1], WORDS);
-  assert.deepEqual(handed[1], [WORDS]);
+  // Not in the bubble yet, so there is nothing to show or keep up.
+  assert.deepEqual(handed[1], []);
 });
 
 test('games: dice, coin and 8 ball', () => {

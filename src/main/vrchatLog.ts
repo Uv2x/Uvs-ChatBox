@@ -18,6 +18,7 @@
 //   'leave' (LogPlayerEvent)  someone left it
 //   'leftRoom' (at)           you left the instance
 //   'self'  (name)            the local player's display name
+//   'notice' (LogNotice)      an invite, a boop, a friend request…
 
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -64,6 +65,80 @@ export interface LogPlayerEvent {
   at: number;
 }
 
+export type NoticeType =
+  | 'invite'
+  | 'requestInvite'
+  | 'inviteResponse'
+  | 'requestInviteResponse'
+  | 'friendRequest'
+  | 'boop';
+
+/** What VRChat's own notifications tell. */
+export interface LogNotice {
+  type: NoticeType;
+  /** VRChat's id of it: old ones are written again at every start. */
+  id: string;
+  from: string;
+  userId: string;
+  /** The world you're invited to. */
+  world: string;
+  /** What they wrote with it. */
+  message: string;
+  seen: boolean;
+  /** You accepted it (it didn't just arrive). */
+  accepted: boolean;
+  /** Epoch ms when it was sent, or null when that can't be read. */
+  created: number | null;
+  at: number;
+}
+
+const NOTICE =
+  /^(Received Notification: |(?:\[API\] )?AcceptNotification for notification:)<Notification from username:(.*?), sender user id:(\S*?) to \S*? ?of type: (invite|requestInvite|inviteResponse|requestInviteResponse|friendRequest|boop), id: (\S*?), created at: (.*?) UTC, details: \{\{(.*?)\}\}, type:\w+, .*?seen:(\w+)/;
+
+/** VRChat swaps signs that would break its own list for look-alikes. */
+const plainSigns = (s: string): string =>
+  s
+    .replace(/\u201A/g, ',')
+    .replace(/\u2024/g, '.')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+
+/** "worldId=wrld_x, worldName=Club, inviteMessage=come" -> its parts. */
+function noticeDetails(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const part of text.split(/, (?=\w+=)/)) {
+    const i = part.indexOf('=');
+    if (i > 0) out.set(part.slice(0, i), plainSigns(part.slice(i + 1)));
+  }
+  return out;
+}
+
+/** One of VRChat's lines about a notification, or null. */
+export function parseNotice(msg: string, at: number): LogNotice | null {
+  const m = NOTICE.exec(msg);
+  if (!m) return null;
+  const [, how = '', name = '', userId = '', type, id = '', sent = '', more = '', seen] = m;
+  const from = plainSigns(name).slice(0, 40);
+  if (!from) return null;
+  const d = /^(\d+)\/(\d+)\/(\d{4}) (\d+):(\d+):(\d+)$/.exec(sent)?.slice(1).map(Number);
+  const [month = 0, day = 0, year = 0, h = 0, min = 0, s = 0] = d ?? [];
+  const info = noticeDetails(more);
+  return {
+    type: type as NoticeType,
+    id,
+    from,
+    userId,
+    world: info.get('worldName') ?? '',
+    message:
+      info.get('inviteMessage') ?? info.get('requestMessage') ?? info.get('responseMessage') ?? '',
+    seen: seen === 'True',
+    accepted: how.includes('AcceptNotification'),
+    created: d && month <= 12 ? Date.UTC(year, month - 1, day, h, min, s) : null,
+    at,
+  };
+}
+
 /** Epoch ms of a log line's leading local timestamp
  *  ("2026.12.13 21:04:55 Log  - …"), or null when it has none. */
 export function logLineTime(raw: string): number | null {
@@ -85,7 +160,7 @@ export function logLineTime(raw: string): number | null {
  *  the timestamp: scripts in a world write to this log too, and would
  *  otherwise be read as people joining. */
 const GAME_LINE =
-  /^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}\s+\w+\s+-\s+(?:\[Behaviour\] (.*)|(User Authenticated: .*))$/;
+  /^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}\s+\w+\s+-\s+(?:\[Behaviour\] (.*)|(User Authenticated: .*)|((?:Received Notification|(?:\[API\] )?AcceptNotification for notification): ?<.*))$/;
 
 /** The log to read: the newest one, by the start time in its name. With two
  *  VRChats open both files grow, and picking by last change flipped between
@@ -249,8 +324,13 @@ export class VrchatLog extends EventEmitter {
     if (!raw || raw.length < 10) return;
     const line = GAME_LINE.exec(raw);
     if (!line) return;
-    const msg = line[1] ?? line[2] ?? '';
     const at = logLineTime(raw) ?? Date.now();
+    if (line[3]) {
+      const notice = parseNotice(line[3], at);
+      if (notice) this.emit('notice', notice);
+      return;
+    }
+    const msg = line[1] ?? line[2] ?? '';
 
     // World entry — emitted as either "Joining wrld_xxx:1234~..." or
     // "Entering Room: <world name>". We pair them: the wrld_ line gives us

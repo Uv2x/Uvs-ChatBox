@@ -4,6 +4,7 @@ import type { SafetyGuard } from './safety';
 import type { Action, ActionResult, AppState, HistoryEntry, AppSettings } from '../shared/types';
 import type { PinnedItem } from '../shared/core';
 import { pagesFor } from '../shared/pages';
+import { pagesLevel } from '../shared/steadyLook';
 
 /**
  * The central engine (spec §6). Everything that "does something" — quick
@@ -237,11 +238,16 @@ export class ActionEngine extends EventEmitter {
         const again = action.bypassDedupe === true;
         const now = again || settings.osc.sendImmediately;
         const pages = now ? pagesFor(text, settings) : [text];
-        await this.osc.sendChatbox(pages[0] ?? text, now, !again && settings.osc.playSound);
+        await this.osc.sendChatbox(
+          pages[0] ?? text,
+          now,
+          !again && settings.osc.playSound,
+          pagesLevel(pages, settings),
+        );
         this.safety.commit(key, text, cooldown);
         // In the keyboard it isn't up yet: nothing to keep alive.
         this.setState({ lastSentText: now ? text : '', lastSentAt: Date.now() });
-        this.emit('sent', pages);
+        this.emit('sent', now ? pages : []);
         return { ok: true, describe: `Sent: ${text}` };
       }
       case 'setStatus': {

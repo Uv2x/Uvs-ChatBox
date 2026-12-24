@@ -27,6 +27,7 @@ import {
   type BubbleLook,
   type LabChoice,
 } from '../shared/bubbleLab';
+import type { SteadyLevel } from '../shared/steadyLook';
 import { BubbleText, Layered } from './bubbleText';
 import { BubbleMap } from './chatboxMeter';
 import { EmojiPicker } from './emojiPicker';
@@ -45,8 +46,8 @@ type Tab = (typeof TABS)[number]['id'];
 const FONTS = { plain: 'Normal', 'small-caps': 'sᴍᴀʟʟ ᴄᴀᴘs', fullwidth: 'Ｗｉｄｅ' };
 const PILL_WAYS: Record<PillWay, string> = { a: '1', b: '2', c: '3' };
 
-/** Your emoji stay remembered, also while another frame is on. */
-const REMEMBERED: ReadonlyArray<keyof BubbleLook> = ['emoji', 'emojiPlace'];
+/** These stay as they are when another outfit is put on. */
+const REMEMBERED: ReadonlyArray<keyof BubbleLook> = ['emoji', 'emojiPlace', 'full'];
 const sameLook = (a: BubbleLook, b: BubbleLook): boolean =>
   (Object.keys(LAB_DEFAULT) as Array<keyof BubbleLook>).every(
     (k) => a[k] === b[k] || REMEMBERED.includes(k),
@@ -55,7 +56,7 @@ const sameLook = (a: BubbleLook, b: BubbleLook): boolean =>
 /** A row of buttons, one of them on. The buttons can show what they do. */
 export function Chips<T extends string>(props: {
   label: string;
-  names: Record<T, string>;
+  names: Partial<Record<T, string>>;
   value: T;
   onPick: (id: T) => void;
   show?: (id: T, name: string) => string;
@@ -167,6 +168,7 @@ export function BubbleLabPanel(props: {
   settings: AppSettings;
   /** What is in the chatbox now; empty when nothing is. */
   preview: string;
+  previewLevel?: SteadyLevel;
   onPersist: (next: AppSettings) => void;
   flash: (m: string) => void;
 }) {
@@ -176,10 +178,13 @@ export function BubbleLabPanel(props: {
   const pill = settings.pill ?? { enabled: false, way: 'a' as const };
   const own = props.preview.trim() !== '';
   const text = own ? props.preview : LAB_SAMPLE;
-  const mine = { emoji: cfg.emoji, emojiPlace: cfg.emojiPlace };
-  const wear = (look: BubbleLook) => onPersist({ ...settings, bubbleLook: { ...look, ...mine } });
+  const level = own ? props.previewLevel : undefined;
+  const myEmoji = { emoji: cfg.emoji, emojiPlace: cfg.emojiPlace };
+  const wear = (look: BubbleLook) =>
+    onPersist({ ...settings, bubbleLook: { ...look, ...myEmoji, full: cfg.full } });
   const normal =
     sameLook(cfg, LAB_DEFAULT) &&
+    cfg.full === LAB_DEFAULT.full &&
     (settings.chatboxFont ?? 'plain') === 'plain' &&
     !settings.chatboxMarkdown &&
     !pill.enabled;
@@ -187,7 +192,7 @@ export function BubbleLabPanel(props: {
   const backToNormal = () => {
     onPersist({
       ...settings,
-      bubbleLook: { ...LAB_DEFAULT, ...mine },
+      bubbleLook: { ...LAB_DEFAULT, ...myEmoji },
       chatboxFont: 'plain',
       chatboxMarkdown: false,
       pill: { enabled: false, way: 'a' },
@@ -226,10 +231,11 @@ export function BubbleLabPanel(props: {
   );
 
   /** What a frame costs with the text of now, without other styles. */
-  const cost = (look: BubbleLook): number => {
-    const units = (bubbleLook: BubbleLook) =>
-      dressed(text, { ...settings, bubbleLook }).text.length;
-    return Math.max(0, units(look) - units(LAB_DEFAULT));
+  const cost = (look: BubbleLook): string => {
+    const d = dressed(text, { ...settings, bubbleLook: look });
+    if (d.gone.includes('frame')) return 'no room now';
+    const bare = dressed(text, { ...settings, bubbleLook: LAB_DEFAULT }).text.length;
+    return `${Math.max(0, d.text.length - bare)}`;
   };
 
   const send = async (how: () => ReturnType<typeof window.chatbox.lookTest>) => {
@@ -252,7 +258,7 @@ export function BubbleLabPanel(props: {
               <path d="M18 70 C 22 50, 46 44, 75 44 C 104 44, 128 50, 132 70 Z" />
             </svg>
             <div className="preview-bubble">
-              <BubbleText text={text} settings={settings} />
+              <BubbleText text={text} settings={settings} level={level} />
             </div>
           </div>
           <div className="lab-actions">
@@ -271,7 +277,7 @@ export function BubbleLabPanel(props: {
               <RotateCcw size={14} aria-hidden /> Back to normal
             </button>
           </div>
-          <BubbleMap text={text} settings={settings} />
+          <BubbleMap text={text} settings={settings} level={level} />
           <p className="small muted">
             {own ? 'This is your chatbox right now.' : 'An example, until live updates are on.'}{' '}
             {labMoves(cfg) && 'It moves every 2 seconds while live updates are on.'}
@@ -366,13 +372,24 @@ export function BubbleLabPanel(props: {
                 onPick={(chatboxFont) => onPersist({ ...settings, chatboxFont })}
               />
               {chips('caps', 'Tone of voice')}
+              {settings.chatboxFont === 'small-caps' && ['typed', 'lower'].includes(cfg.caps) && (
+                <p className="small muted">
+                  Small caps makes every letter a small capital. For big ones, pick “
+                  {LAB_CHOICES.caps.upper}” or “{LAB_CHOICES.caps.title}”.
+                </p>
+              )}
               {chips('spacing', 'Letters stand', true)}
+              {chips('covers', 'Weight, glitch and lines go on')}
+              {cfg.covers !== 'all' && (
+                <p className="small muted">
+                  The other lines stay plain. Pick “{LAB_CHOICES.covers.all}” to style them too.
+                </p>
+              )}
               {chips('bold', 'Weight', true)}
               {chips('glitch', 'Glitch')}
               {chips('underline', 'Line under', true)}
               {chips('strike', 'Line through', true)}
               {chips('overline', 'Line over', true)}
-              {chips('apply', 'Weight, glitch and lines go on')}
               <Check
                 checked={!!settings.chatboxMarkdown}
                 onChange={(chatboxMarkdown) => onPersist({ ...settings, chatboxMarkdown })}
@@ -397,6 +414,7 @@ export function BubbleLabPanel(props: {
               {chips('space', 'Room inside the bubble')}
               {chips('divider', 'Cut line')}
               {cfg.divider !== 'off' && chips('dividerLine', 'Cut it with')}
+              {chips('full', 'When the bubble gets full')}
               <Check
                 checked={pill.enabled}
                 onChange={(enabled) => onPersist({ ...settings, pill: { ...pill, enabled } })}
@@ -428,7 +446,11 @@ export function BubbleLabPanel(props: {
           )}
 
           <p className="small muted">
-            Your words always win: when the bubble gets full, decoration goes first.
+            {cfg.full === 'look'
+              ? 'When the bubble gets full, long lyrics and song names get shorter, and a long message comes in pages. What you type is never cut.'
+              : 'When the bubble gets full, the look gets simpler and every word stays.'}{' '}
+            Heavy letters, glitch and lines then cover the start of each line. VRChat takes 144
+            characters, so a very full bubble can have no room for them.
           </p>
         </div>
       </div>

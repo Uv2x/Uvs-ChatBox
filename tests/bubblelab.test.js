@@ -87,8 +87,8 @@ test('bold is the same row again, lines lie under the text', () => {
   assert.equal(d({ bold: 'bold' }), 'Hello\rHello');
   assert.equal(d({ bold: 'extra' }), 'Hello\rHello\rHello');
   assert.match(d({ underline: 'thin' }), /^\u2009*＿+\rHello$/);
-  assert.equal(d({ bold: 'bold', apply: 'first' }, 'a\nb'), 'a\ra\nb');
-  assert.equal(d({ bold: 'bold', apply: 'rest' }, 'a\nb'), 'a\nb\rb');
+  assert.equal(d({ bold: 'bold', covers: 'first' }, 'a\nb'), 'a\ra\nb');
+  assert.equal(d({ bold: 'bold', covers: 'rest' }, 'a\nb'), 'a\nb\rb');
   // Frames and dividers are not styled.
   assert.equal(d({ bold: 'bold', frame: 'lines' }, 'abcdefgh').split('\r').length, 2);
 });
@@ -296,4 +296,190 @@ test('pages of a long message keep every ready-made frame too', () => {
       assert.ok(!dressed(p, look).leftOut.includes('frame'), frame);
     }
   }
+});
+
+test('rows break where VRChat breaks them, and no dash is left behind', () => {
+  // As seen in the game: the first of these stayed on one row, the second not.
+  const small = (t) => dist('shared', 'fontTransformer.js').transformFont(t, 'small-caps');
+  assert.ok(ems(small('🎵 Take My Breath Away - Slowed')) <= ROW_EMS);
+  assert.ok(ems(small('🎵 Take My Breath Away - Slowed -')) > ROW_EMS);
+  const rows = (text, font = 'plain') =>
+    dressed(text, { chatboxFont: font, bubbleLook: { glitch: 'light', covers: 'first' } })
+      .text.split('\n')
+      .map((r) => r.split('\r').pop());
+  assert.deepEqual(rows('hi\n🎵 Take My Breath Away - Slowed - Orgavsm', 'small-caps').slice(1), [
+    small('🎵 Take My Breath Away - Slowed'),
+    small('- Orgavsm'),
+  ]);
+  // The dash itself would still fit here, the name after it not.
+  assert.deepEqual(rows('A song with a longer name — Somebody'), [
+    'A song with a longer name',
+    '— Somebody',
+  ]);
+});
+
+test('glitch is on every line, also when there is little room', () => {
+  const text = '🎵 Listening to music\n🎵 Take My Breath Away - Slowed - Orgavsm\n22:57\n🔇 Muted';
+  for (const chatboxFont of ['plain', 'small-caps']) {
+    for (const glitch of ['light', 'medium', 'strong', 'broken', 'flicker']) {
+      for (let step = 0; step < 4; step++) {
+        const d = dressed(text, { chatboxFont, bubbleLook: { glitch } }, step);
+        assert.ok(d.text.length <= 144, glitch);
+        for (const row of d.text.split('\n')) {
+          const layers = row.split('\r');
+          const real = layers.pop();
+          assert.equal(layers.length, 1, `${glitch}: ${row}`);
+          // It starts where the words start, and is on at least the first ones.
+          const ghost = layers[0].trimStart();
+          assert.ok(ghost.length >= Math.min(4, real.length), ghost);
+          if (!['broken', 'flicker'].includes(glitch)) assert.ok(real.startsWith(ghost), ghost);
+        }
+        assert.deepEqual(d.leftOut.slice(-1)[0] !== undefined, true);
+      }
+    }
+  }
+  // With room for all of it, it is on all of it.
+  const d = dressed('good vibes\nall night', { bubbleLook: { glitch: 'strong' } });
+  assert.deepEqual(d.leftOut, []);
+  assert.equal(d.text.split('\r').length, 5);
+});
+
+const BUBBLES = {
+  two: 'good vibes\nall night',
+  yours: '🎵 Listening to music\n🎵 Take My Breath Away - Orgavsm\n22:57\n🔇 Muted',
+  six: '🎵 Listening\n🎵 Midnight City\n🕐 22:57\n🔇 Muted\nCPU 18%\n📶 32ms',
+};
+/** For each row with words: how many layers lie under them. */
+const layersPerRow = (sent) =>
+  sent
+    .split('\n')
+    .filter((row) => /[\p{L}\p{N}]/u.test(row.split('\r').pop()))
+    .map((row) => row.split('\r').length - 1);
+
+test('a style is on every line or on none, never on the top one only', () => {
+  const { bold, glitch, underline, overline, strike } = LAB_CHOICES;
+  const styles = [];
+  for (const [key, names] of Object.entries({ bold, glitch, underline, overline, strike })) {
+    for (const id of Object.keys(names)) if (id !== 'off') styles.push({ [key]: id });
+  }
+  styles.push({ bold: 'bold', glitch: 'light' }, { bold: 'extra', underline: 'thin' });
+  for (const [name, text] of Object.entries(BUBBLES)) {
+    for (const chatboxFont of ['plain', 'small-caps', 'fullwidth']) {
+      for (const style of styles) {
+        for (const frame of ['none', 'round', 'paws', 'equalizer']) {
+          for (const align of ['center', 'left']) {
+            const look = { chatboxFont, bubbleLook: { ...style, frame, align } };
+            const d = dressed(text, look);
+            const why = `${name} ${JSON.stringify(look)}`;
+            assert.equal(new Set(layersPerRow(d.text)).size, 1, why);
+            // What is missing is named.
+            if (layersPerRow(d.text)[0] === 0) assert.ok(d.gone.length > 0, why);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('every letter style fits on all of a usual bubble, with a frame too', () => {
+  for (const bold of ['bold', 'extra', 'wide']) {
+    for (const frame of ['none', 'round', 'equalizer', 'hearts']) {
+      const look = { chatboxFont: 'small-caps', bubbleLook: { bold, frame } };
+      const d = dressed(BUBBLES.yours, look);
+      assert.deepEqual(d.gone, [], JSON.stringify(look));
+      assert.ok(layersPerRow(d.text).every((n) => n > 0));
+    }
+  }
+  // At least four letters, not only the emoji in front of them.
+  const d = dressed(BUBBLES.six, { bubbleLook: { bold: 'bold', frame: 'round' } });
+  for (const row of d.text.split('\n').filter((r) => r.includes('\r'))) {
+    const [ghost, real] = row.split('\r');
+    const count = (t) => (t.match(/[\p{L}\p{N}]/gu) ?? []).length;
+    assert.ok(count(ghost) >= Math.min(3, count(real)), row);
+  }
+});
+
+test('no outfit or surprise styles the top line only', () => {
+  for (const { name, look } of lab.LAB_OUTFITS) assert.equal(labConfig(look).covers, 'all', name);
+  for (let i = 0; i < 50; i++) assert.equal(lab.surprise().covers, 'all');
+  // 1.1.18 saved it under another name, often without the player knowing.
+  assert.equal(labConfig({ apply: 'first', bold: 'bold' }).covers, 'all');
+  assert.equal(labConfig({ covers: 'first' }).covers, 'first');
+});
+
+test('small caps goes together with the tone of voice, bold words and accents', () => {
+  const at = (caps, text = 'Hello big World') =>
+    dressed(text, { chatboxFont: 'small-caps', chatboxMarkdown: true, bubbleLook: { caps } }).text;
+  assert.equal(at('typed'), 'ʜᴇʟʟᴏ ʙɪɢ ᴡᴏʀʟᴅ');
+  assert.equal(at('lower'), 'ʜᴇʟʟᴏ ʙɪɢ ᴡᴏʀʟᴅ');
+  assert.equal(at('upper'), 'HELLO BIG WORLD');
+  assert.equal(at('title'), 'Hᴇʟʟᴏ Bɪɢ Wᴏʀʟᴅ');
+  assert.equal(at('title', 'HELLO'), 'Hᴇʟʟᴏ');
+  assert.equal(at('typed', '*big* _big_'), '𝗕𝗜𝗚 𝘉𝘐𝘎');
+  assert.equal(at('typed', 'Café, straße'), 'ᴄᴀꜰÉ, sᴛʀᴀßᴇ');
+});
+
+test('wide letters break between words, and both sides still split', () => {
+  const rows = (text, bubbleLook, chatboxFont = 'fullwidth') =>
+    dressed(text, { chatboxFont, bubbleLook }).rows.map((r) => r.text);
+  assert.deepEqual(rows('Listening to music all night', { bold: 'bold' }), [
+    'Ｌｉｓｔｅｎｉｎｇ　ｔｏ',
+    'ｍｕｓｉｃ　ａｌｌ　ｎｉｇｈｔ',
+  ]);
+  assert.match(rows('CPU | GPU', { align: 'spread' })[0], /^ＣＰＵ[\u2009\u3164]+ＧＰＵ$/);
+  assert.match(
+    rows('CPU | GPU', { align: 'spread', spacing: 'wide' }, 'plain')[0],
+    /^C\u2009P\u2009U[\u2009\u3164]+G\u2009P\u2009U$/,
+  );
+});
+
+test('no row gets too wide, also not lined up or with a double image', () => {
+  const texts = [...Object.values(BUBBLES), 'mmmm mmmm mmmm mmm\nhi', TEXTS.usual, TEXTS.long];
+  for (const text of texts) {
+    for (const align of ['left', 'right', 'spread']) {
+      for (const glitch of ['off', 'light', 'strong']) {
+        const d = dressed(text, { bubbleLook: { align, glitch, bold: 'wide' } });
+        for (const row of d.text.split('\n')) {
+          for (const layer of row.split('\r')) {
+            assert.ok(ems(layer) <= ROW_EMS + 1e-6, `${align} ${glitch} ${ems(layer)} ${layer}`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('a message that would lose its look comes in pages that keep it', () => {
+  const text = 'word '.repeat(26).trim();
+  const look = { bubbleLook: { bold: 'bold', frame: 'round' } };
+  const pages = pagesFor(text, look);
+  assert.equal(pages.length, 2);
+  for (const p of pages) assert.deepEqual(dressed(p, look).gone, []);
+  assert.ok(Math.abs(pages[0].length - pages[1].length) < 30, 'about the same length');
+  assert.equal(pagesFor(text, { bubbleLook: { ...look.bubbleLook, full: 'words' } }).length, 1);
+  assert.equal(pagesFor(text, {}).length, 1);
+  // Rows are counted, not only characters.
+  const wide = { chatboxFont: 'fullwidth', bubbleLook: { bold: 'bold', frame: 'round' } };
+  for (const p of pagesFor('word '.repeat(60).trim(), wide)) {
+    const d = dressed(p, wide);
+    assert.ok(d.rows.length <= 9);
+    assert.deepEqual(d.gone, []);
+  }
+});
+
+test('each pill trick: nothing is reported as cut off, and the keyboard gets none', async () => {
+  for (const way of ['a', 'b', 'c']) {
+    const pill = { enabled: true, way };
+    assert.equal(fullness('good vibes\nall night', { pill }).lost, 0, way);
+    assert.ok(fullness('x\n'.repeat(12), { pill }).lost > 0, way);
+  }
+  const m = new OscManager();
+  const sent = [];
+  m.writeChatbox = (x) => (sent.push(x.msg), Promise.resolve());
+  m.setPill('a');
+  await m.sendChatbox('hi', true, false);
+  await m.sendChatbox('hi', false, false);
+  assert.match(sent[0], /^hi\n\u0003/);
+  assert.equal(sent[1], 'hi');
+  m.close();
 });

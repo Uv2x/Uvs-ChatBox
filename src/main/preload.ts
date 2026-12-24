@@ -29,6 +29,7 @@ import type {
   MediaInfo,
   AfkState,
   SessionRecap,
+  VrcxStatus,
   MotionLive,
   MotionPush,
   MicMusicStatus,
@@ -127,6 +128,7 @@ const api = {
     ipcRenderer.invoke(IPC.SESSIONS_LIST),
   sessionsClear: (): Promise<boolean> => ipcRenderer.invoke(IPC.SESSIONS_CLEAR),
   onSessionsUpdated: (cb: () => void) => sub<void>(IPC.SESSIONS_UPDATED, () => cb()),
+  vrcxStatus: (): Promise<VrcxStatus> => ipcRenderer.invoke(IPC.VRCX_STATUS),
   friendAlertTest: (): Promise<boolean> => ipcRenderer.invoke(IPC.FRIEND_ALERT_TEST),
   // ---- Movement sounds ----
   motionGetState: (): Promise<MotionLive> => ipcRenderer.invoke(IPC.MOTION_GET_STATE),

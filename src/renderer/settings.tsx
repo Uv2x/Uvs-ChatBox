@@ -538,7 +538,7 @@ export function SettingsPanel(props: {
                 </label>
               </div>
               <p className="set-hint">Modules to cycle through (check to include):</p>
-              <div className="row">
+              <div className="row wrap">
                 {SECOND_ROW_LINES.map(([mid, label]) => {
                   const enabled = settings.secondaryCycle?.moduleIds?.includes(mid) ?? false;
                   return (

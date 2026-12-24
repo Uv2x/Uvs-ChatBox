@@ -160,7 +160,8 @@ body::before {
      which clipped tall feature panels on short windows. */
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0, …): a long line in a panel must not make the column wider. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 18px;
   padding: 18px 22px;
   overflow-y: auto;
@@ -168,7 +169,7 @@ body::before {
 }
 @media (max-width: 760px) {
   .grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -233,12 +234,20 @@ body::before {
   gap: 10px;
   margin-top: 10px;
 }
+.row.wrap {
+  flex-wrap: wrap;
+}
 .between {
   justify-content: space-between;
 }
 .btn-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+}
+.row.between > .btn-row {
+  justify-content: flex-end;
 }
 
 .counter {
@@ -3124,6 +3133,7 @@ body::before {
 
 /* ---- segmented control: pill group ---- */
 .seg {
+  flex-wrap: wrap;
   background: color-mix(in srgb, var(--text) 4%, transparent);
   border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
   border-radius: 999px;
@@ -3482,7 +3492,7 @@ textarea:focus,
 
 /* Non-Control tabs use the full content width (no left composer column). */
 .grid.single {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 /* Features tab: content already lives directly in the right panel. */
 .features-shell {

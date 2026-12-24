@@ -61,6 +61,7 @@ import { NetworkPanel } from './networkPanel';
 import { WorldPanel } from './worldPanel';
 import { ClubNotice, ClubPanel } from './clubPanel';
 import { GamesPanel } from './gamesPanel';
+import type { SteadyLevel } from '../shared/steadyLook';
 import { BubbleText } from './bubbleText';
 import { ChatboxMeter } from './chatboxMeter';
 import { BubbleLabPanel } from './bubbleLabPanel';
@@ -281,6 +282,7 @@ export function App() {
   const live = liveSince !== null;
   const msgRef = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState('');
+  const [previewLevel, setPreviewLevel] = useState<SteadyLevel>();
   const [pinSince, setPinSince] = useState(0);
   const [status, setStatus] = useState('Ready');
   const [audio, setAudio] = useState<AudioStatus | null>(null);
@@ -359,6 +361,7 @@ export function App() {
     });
     const off = window.chatbox.onLiveUpdate((p: LiveUpdatePayload) => {
       setPreview(p.preview);
+      setPreviewLevel(p.previewLevel);
       setPinSince(p.pinSince);
       if (p.audio) setAudio(p.audio);
       if (p.afk) setAfk(p.afk);
@@ -761,7 +764,9 @@ export function App() {
   const tooLong = charCount > room.units || countLines(manualText) > room.lines;
   // VRChat's own keyboard takes one message, so there it can't be split.
   const sendWarning = !tooLong || settings.osc.sendImmediately ? '' : '⚠ the end will be cut off';
-  const sendPages = tooLong && !sendWarning ? pagesFor(manualText.trim(), settings) : [];
+  // Also a shorter one that would lose its look in one piece.
+  const sendPages =
+    settings.osc.sendImmediately && manualText.trim() ? pagesFor(manualText.trim(), settings) : [];
   const pagesNote = sendPages.length > 1 ? `Goes out as ${sendPages.length} pages` : '';
 
   // Maison has its own Control layout (watch-dial hero, cards, right column).
@@ -1145,7 +1150,7 @@ export function App() {
                     )}
                     {preview ? (
                       <div className="preview-bubble">
-                        <BubbleText text={preview} settings={settings} />
+                        <BubbleText text={preview} settings={settings} level={previewLevel} />
                       </div>
                     ) : (
                       <span className="muted">
@@ -1153,7 +1158,7 @@ export function App() {
                       </span>
                     )}
                   </div>
-                  <ChatboxMeter text={preview} settings={settings} />
+                  <ChatboxMeter text={preview} settings={settings} level={previewLevel} />
                 </div>
                 {minimal && (
                   <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
@@ -1222,7 +1227,7 @@ export function App() {
                     ) : preview ? (
                       <div className="pz-float">
                         <div className="pz-bubble">
-                          <BubbleText text={preview} settings={settings} />
+                          <BubbleText text={preview} settings={settings} level={previewLevel} />
                         </div>
                       </div>
                     ) : (
@@ -1270,7 +1275,7 @@ export function App() {
                     </p>
                   )
                 ) : (
-                  <ChatboxMeter text={preview} settings={settings} />
+                  <ChatboxMeter text={preview} settings={settings} level={previewLevel} />
                 )}
                 {sttError && (
                   <p className={`pz-stt ${sttState === 'error' ? 'err' : ''}`}>
@@ -1401,7 +1406,7 @@ export function App() {
                   )}
                   {preview ? (
                     <div className="preview-bubble">
-                      <BubbleText text={preview} settings={settings} />
+                      <BubbleText text={preview} settings={settings} level={previewLevel} />
                     </div>
                   ) : (
                     <span className="muted">
@@ -1409,7 +1414,7 @@ export function App() {
                     </span>
                   )}
                 </div>
-                <ChatboxMeter text={preview} settings={settings} />
+                <ChatboxMeter text={preview} settings={settings} level={previewLevel} />
 
                 <button className={`btn wide ${live ? 'danger' : 'accent'}`} onClick={toggleLive}>
                   {live ? <Square size={14} aria-hidden /> : <Play size={14} aria-hidden />}
@@ -1914,6 +1919,7 @@ export function App() {
                       <BubbleLabPanel
                         settings={settings}
                         preview={live ? preview : ''}
+                        previewLevel={previewLevel}
                         onPersist={persist}
                         flash={flash}
                       />
