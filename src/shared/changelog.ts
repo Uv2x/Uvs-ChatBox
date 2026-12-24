@@ -13,6 +13,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.19',
+    date: '2026-12-24',
+    changes: [
+      '💌 Friend Alerts now also tells you about invites, boops and friend requests, in your headset or as a Windows notification. No login needed.',
+      '👋 No more typing every name: it can tell you about everyone who joins or leaves in friends and invite worlds. For public worlds, friends who boop or invite you are put on your list by themselves.',
+      '🟢 Have VRCX? Connect it on the Friend Alerts page: the app then knows all your friends, and tells you when they come online or go offline.',
+      '🖋️ Fixed: your Bubble Lab look no longer comes and goes when the lyrics, your status or another line changes.',
+      '📺 Everything you pick in Bubble Lab now goes on every line, not only the top one. In a full bubble it covers the start of each line. If you had picked “Just the top one”, choose it again under Letters.',
+      '🔠 Small caps now works with SHOUT, Movie Title, accents and *bold* words, and wide letters no longer break in the middle of a word.',
+      '✂️ When the bubble gets full, long lyrics and song names are shortened and long messages come in pages, so your look can stay. Rather keep it all in one piece? Choose it in Bubble Lab, under Shape.',
+      '📏 Lines now break where VRChat breaks them, so a dash no longer ends up on a row of its own.',
+      '🪟 Settings and Control no longer run off the side of the window.',
+    ],
+  },
+  {
     version: '1.1.18',
     date: '2026-12-23',
     changes: [
