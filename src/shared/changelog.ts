@@ -13,6 +13,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    version: '1.1.20',
+    date: '2026-12-25',
+    changes: [
+      '📜 New: Activity Log. See with the date and time who joined or left your world, which worlds you went to, and your invites, boops and friend requests. Turn it on in the Features list.',
+      '🟢 Have VRCX? The log then also shows when friends came online or went offline and which worlds they went to, even from before you turned it on.',
+      '🔎 Click a name to see everything about one person: when they were last online, how often you met and how long you were together. You can also search, and save the log as a table for Excel.',
+      '🔒 The log is only kept on your PC, and you choose for how long.',
+    ],
+  },
+  {
     version: '1.1.19',
     date: '2026-12-24',
     changes: [
