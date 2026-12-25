@@ -98,6 +98,13 @@ export interface ChatboxApi {
   onSessionsUpdated(cb: () => void): () => void;
   vrchatLogin(action: VrchatLoginAction): Promise<VrchatLoginStatus>;
   vrcxStatus(): Promise<VrcxStatus>;
+  // Activity Log
+  activityPage(
+    q: import('../shared/activity').ActivityQuery,
+  ): Promise<import('../shared/activity').ActivityPage>;
+  activityClear(): Promise<boolean>;
+  activityExport(): Promise<{ ok: boolean; reason: string }>;
+  onActivityUpdated(cb: () => void): () => void;
   friendAlertTest(): Promise<boolean>;
   // Movement sounds
   motionGetState(): Promise<import('../shared/types').MotionLive>;

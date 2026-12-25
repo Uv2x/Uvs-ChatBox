@@ -1478,6 +1478,57 @@ input[type='checkbox']:disabled {
   box-shadow: inset 0 0 0 1px var(--line-soft);
 }
 
+/* ---- Activity Log ---- */
+.act-day {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.act-list {
+  margin: 0;
+  padding: 4px 14px;
+  list-style: none;
+  border-radius: var(--radius-m);
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.act-row {
+  display: grid;
+  grid-template-columns: 68px 22px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 7px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.act-row + .act-row {
+  border-top: 1px solid var(--line-soft);
+}
+.act-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.act-text {
+  overflow-wrap: anywhere;
+}
+.act-name {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.act-name:hover,
+.act-name.more {
+  text-decoration: underline;
+}
+
 /* ---- Movement Sounds ---- */
 .ms-list {
   display: flex;

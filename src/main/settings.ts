@@ -314,6 +314,8 @@ const DEFAULTS: AppSettings = {
     boops: true,
     vrcx: { enabled: false, online: true, offline: true, who: 'all' as const },
   },
+  // Who came online, who joined, which worlds, with the time. This PC only.
+  activityLog: { enabled: false, days: 30 },
   // Sounds for walking, running, jumping… read from VRChat over OSC.
   motionSounds: {
     enabled: false,
@@ -925,6 +927,7 @@ export class SettingsStore {
         ...(base.sessionRecap ?? { enabled: false, notify: true }),
         ...(over.sessionRecap || {}),
       },
+      activityLog: { ...(base.activityLog ?? { enabled: false }), ...(over.activityLog || {}) },
       ping: { ...(base.ping ?? { mode: 'region' as const, host: '' }), ...(over.ping || {}) },
       // AI: shallow-merge each subkey so partial saves don't drop fields
       // we just added. `features` deep-merges separately so existing users

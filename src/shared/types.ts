@@ -401,6 +401,16 @@ export interface AppSettings {
     vrcx?: { enabled: boolean; online?: boolean; offline?: boolean; who?: 'all' | 'list' };
   };
 
+  /** Activity Log: who came online, who joined, which worlds, with the time.
+   *  Kept only in userData/activity-log.jsonl. */
+  activityLog?: {
+    enabled: boolean;
+    /** How long it is kept. */
+    days?: number;
+    /** Also read VRCX. Not chosen yet: as in Friend Alerts. */
+    vrcx?: boolean;
+  };
+
   /** Movement sounds: VRChat's movement parameters (velocity, grounded,
    *  seated, upright) arrive over OSC; walking / running loop a sound while
    *  they last, the rest play once. Files live in userData/motion-sounds. */
@@ -762,6 +772,11 @@ export const IPC = {
   FRIEND_ALERT_TEST: 'friends:alertTest',
   VRCX_STATUS: 'friends:vrcx',
   VRCHAT_LOGIN: 'friends:login',
+  // ---- Activity Log ----
+  ACTIVITY_PAGE: 'activity:page',
+  ACTIVITY_CLEAR: 'activity:clear',
+  ACTIVITY_EXPORT: 'activity:export',
+  ACTIVITY_UPDATED: 'activity:updated', // pushed to renderer
   // ---- Movement sounds ----
   MOTION_EVENT: 'motion:event', // pushed to renderer
   MOTION_GET_STATE: 'motion:getState',

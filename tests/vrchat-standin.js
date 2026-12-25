@@ -10,6 +10,7 @@ async function standIn(port = 0) {
     /** The second step (a code by mail or app) is still to come. */
     halfway: false,
     dead: false,
+    worlds: { wrld_club: 'Club' },
     calls: [],
     agents: new Set(),
     friends: { usr_ann: 'Ann', usr_bea: 'Bea', usr_cid: 'Cid' },
@@ -58,6 +59,8 @@ async function standIn(port = 0) {
           list.map(([id, displayName]) => ({ id, displayName })),
         );
       }
+      const world = v.worlds[path.replace('/worlds/', '')];
+      if (world) return send(200, { name: world });
       return send(404, {});
     });
   });

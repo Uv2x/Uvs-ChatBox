@@ -4,6 +4,7 @@
 // about the *types* of fields the main process touches.
 
 import { z } from 'zod';
+import { ACTIVITY_SHOW } from './activity';
 import { GAMES, type GameId } from './games';
 
 export const VrchatLoginSchema = z.enum(['status', 'signIn', 'cancel', 'signOut']);
@@ -77,3 +78,11 @@ export const ActionSchema = z.discriminatedUnion('kind', [
 export const MessageTextSchema = z.string().max(4096);
 export const TypingSchema = z.boolean();
 export const IdSchema = z.string().min(1).max(128);
+
+export const ActivityQuerySchema = z.object({
+  show: z.enum(ACTIVITY_SHOW),
+  search: z.string().max(100),
+  friendsOnly: z.boolean(),
+  person: z.object({ name: z.string().max(100), userId: z.string().max(100) }).nullable(),
+  limit: z.number().int().min(1).max(5000),
+});

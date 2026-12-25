@@ -53,6 +53,7 @@ import { HealthPanel } from './healthPanel';
 import { UpdateBanner } from './updateBanner';
 import { NumberField, RequiredText } from './fields';
 import { BatteryPanel, VrNotifyPanel, VrOverlayPanel, DiscordPanel } from './vrcoscPanels2';
+import { ActivityPanel } from './activityPanel';
 import { FriendAlertsPanel, SessionRecapPanel } from './socialPanels';
 import { MotionSoundsPanel } from './motionPanel';
 import { MicMusicPanel } from './micMusicPanel';
@@ -1962,6 +1963,10 @@ export function App() {
 
                     {featureModule === 'recap' && (
                       <SessionRecapPanel settings={settings} onPersist={persist} />
+                    )}
+
+                    {featureModule === 'activity' && (
+                      <ActivityPanel settings={settings} onPersist={persist} />
                     )}
 
                     {featureModule === 'friends' && (

@@ -60,8 +60,10 @@ import { toastImage } from './toastImage';
 import { toastLook, type Toast, type ToastKind } from '../shared/toastCard';
 import { WaterClock, waterConfig, waterLine } from '../shared/water';
 import { SessionRecorder, SessionHistory, mergeRecap, recapNotifyText } from './sessionRecap';
-import { FriendAlerter, withFriends } from './friendAlerts';
+import { FriendAlerter, isFriend, withFriends } from './friendAlerts';
 import { VrcxWatch } from './vrcx';
+import { ActivityLog, ACTIVITY_DAYS } from './activityLog';
+import { activityCsv } from '../shared/activity';
 import { VrchatLogin } from './vrchatLogin';
 import { openLoginWindow } from './vrchatLoginWindow';
 import { windowsVault } from './secretKey';
@@ -124,6 +126,7 @@ import {
   IdSchema,
   PlayGameSchema,
   VrchatLoginSchema,
+  ActivityQuerySchema,
 } from '../shared/ipcSchemas';
 
 // ---- Logging (item §9) ---------------------------------------------------
@@ -206,6 +209,12 @@ const vrcx = new VrcxWatch({
   onPresence: (p) => {
     if (!login?.signedIn) friendAlerts.onPresence(p);
   },
+  onActivity: (events) => activityLog.add(events),
+});
+// Activity Log: all of the above with the time, kept on this PC.
+const activityLog = new ActivityLog({
+  file: () => path.join(app.getPath('userData'), 'activity-log.jsonl'),
+  onChange: () => win?.webContents.send(IPC.ACTIVITY_UPDATED),
 });
 /** VRChat doesn't allow apps to hold a login, so the public build has none:
  *  only `npm run package:login` puts this mark in its package.json. */
@@ -224,7 +233,11 @@ const login = hasLogin()
       agent: `Uvs-Chat-Box/${app.getVersion()} (+https://github.com/Uv2x/Uvs-ChatBox)`,
       openWindow: (onLogin, onClosed) => openLoginWindow(win, onLogin, onClosed),
       onPresence: (p) => friendAlerts.onPresence(p),
-      onNotice: (n) => friendAlerts.onNotice(n),
+      onNotice: (n) => {
+        friendAlerts.onNotice(n);
+        activityLog.onNotice(n, 'account');
+      },
+      onActivity: (e) => activityLog.add([e]),
     })
   : null;
 // A login left by the other build must not stay behind on the PC.
@@ -232,10 +245,11 @@ if (!login)
   fsp
     .rm(path.join(app.getPath('userData'), 'vrchat-login.bin'), { force: true })
     .catch((e: Error) => log.warn('[vrchat login] left behind:', e.message));
+const knownFriend = (name: string, userId: string): boolean =>
+  vrcx.isFriend(name, userId) || login?.isFriend(name, userId) === true;
 const friendAlerts = new FriendAlerter({
   loggedIn: () => login?.signedIn === true,
-  knownFriend: (name, userId) =>
-    vrcx.isFriend(name, userId) || login?.isFriend(name, userId) === true,
+  knownFriend,
   config: () => store.get().friendAlerts,
   send: (text, kind) => void alertUser(kind, text),
   learn: (found) => {
@@ -1154,6 +1168,7 @@ function vrchatLogNeeded(s: AppSettings): boolean {
     sourcesWanted(s).vrchat ||
     // Also with no friend picked yet: the page suggests who you met.
     s.friendAlerts?.enabled === true ||
+    s.activityLog?.enabled === true ||
     s.clubQuiet?.enabled === true ||
     (d?.enabled === true && DISCORD_LOG_TOKENS.test(`${d.details ?? ''} ${d.state ?? ''}`))
   );
@@ -2053,12 +2068,23 @@ function safeHandle<S extends ZodSchema | null, TOut>(
 }
 
 let wasPinning = true;
+let activityWasOn = false;
+
+const vrcxForLog = (s: AppSettings): boolean =>
+  s.activityLog?.enabled === true && (s.activityLog.vrcx ?? s.friendAlerts?.vrcx?.enabled) === true;
+
+/** Friend Alerts and the Activity Log, and where their news comes from. */
+function reconfigureFriends(s: AppSettings): void {
+  const alerts = s.friendAlerts?.enabled === true;
+  const days = s.activityLog?.days ?? ACTIVITY_DAYS;
+  activityLog.setEnabled(s.activityLog?.enabled === true, days);
+  vrcx.setHistory(vrcxForLog(s) ? days : 0);
+  vrcx.setEnabled((alerts && s.friendAlerts?.vrcx?.enabled === true) || vrcxForLog(s));
+  void login?.setEnabled(alerts || s.activityLog?.enabled === true);
+}
 
 /** Bring every service in line with `settings`. The one place for this: a
  *  save, a reset, an import and a restore all go through here. */
-const vrcxWanted = (s: AppSettings): boolean =>
-  s.friendAlerts?.enabled === true && s.friendAlerts.vrcx?.enabled === true;
-
 function applySettings(settings: AppSettings): void {
   osc.configure(settings.osc);
   reconfigureOscQuery(settings);
@@ -2078,7 +2104,13 @@ function applySettings(settings: AppSettings): void {
   if (pinning && !wasPinning) resumePins();
   wasPinning = pinning;
   // Start/stop the VRChat output-log tailer based on the current setting.
-  if (vrchatLogNeeded(settings)) vrchatLog.start();
+  // The log first: the reader starts with what happened already.
+  reconfigureFriends(settings);
+  const reading = vrchatLogNeeded(settings);
+  // Switched on while the reader runs for something else: read it all again.
+  if (settings.activityLog?.enabled === true && !activityWasOn && reading) vrchatLog.stop();
+  activityWasOn = settings.activityLog?.enabled === true;
+  if (reading) vrchatLog.start();
   else vrchatLog.stop();
   // VRCOSC-ported: AFK source preference is updated live so toggling
   // 'auto'/'vrchat'/'idle' in settings takes effect on the next tick.
@@ -2087,8 +2119,6 @@ function applySettings(settings: AppSettings): void {
   afkDet.setRemoteTarget(isRemoteHost(settings.osc.ip));
   reconfigureVrchatWatch(settings);
   reconfigureOverlay(settings);
-  vrcx.setEnabled(vrcxWanted(settings));
-  void login?.setEnabled(settings.friendAlerts?.enabled === true);
   motion.setEnabled(settings.motionSounds?.enabled === true);
   checkClub(); // Music Through Mic too
   reconfigureDiscord(settings);
@@ -2663,6 +2693,33 @@ function registerIpc(): void {
     else if (action === 'signOut') await login.signOut();
     return login.status();
   });
+  // ---- Activity Log ----
+  safeHandle(IPC.ACTIVITY_PAGE, ActivityQuerySchema, (q) => {
+    const list = store.get().friendAlerts?.names ?? [];
+    return activityLog.page(q, (name, id) => knownFriend(name, id) || isFriend(list, name, id));
+  });
+  safeHandle(IPC.ACTIVITY_CLEAR, null, async () => {
+    await activityLog.clear();
+    return true;
+  });
+  safeHandle(IPC.ACTIVITY_EXPORT, null, async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(win ?? undefined!, {
+      title: 'Save the Activity Log',
+      defaultPath: path.join(
+        app.getPath('documents'),
+        `vrchat-activity-${new Date().toISOString().slice(0, 10)}.csv`,
+      ),
+      filters: [{ name: 'Table (CSV)', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return { ok: false, reason: '' };
+    try {
+      await fsp.writeFile(filePath, activityCsv(await activityLog.list()), 'utf8');
+      return { ok: true, reason: '' };
+    } catch (e) {
+      log.warn('[activity] export failed:', (e as Error).message);
+      return { ok: false, reason: 'The file could not be saved. Is it open in another program?' };
+    }
+  });
   safeHandle(IPC.FRIEND_ALERT_TEST, null, async () => {
     await alertUser('friend', '👋 Test: a friend joined your instance');
     return true;
@@ -3122,6 +3179,7 @@ function wireEventSources(): void {
     checkClub();
     void finishSession(startedAt);
     friendAlerts.onLeftRoom();
+    activityLog.onClosed(Date.now());
     void pushDiscord(store.get());
     vrchatVrMode = null;
   });
@@ -3479,28 +3537,43 @@ app.whenReady().then(async () => {
   resumePins();
   // Session recap + friend alerts ride on the VRChat log's events. A new log
   // file means a new VRChat session (or the reader re-reading from the top).
-  vrchatLog.on('file', () => sessionRecorder.reset());
+  vrchatLog.on('file', () => {
+    sessionRecorder.reset();
+    activityLog.onFile();
+  });
   vrchatLog.on('self', (name: string) => {
     sessionRecorder.setSelf(name);
     friendAlerts.setSelf(name);
+    activityLog.setSelf(name);
   });
-  vrchatLog.on('notice', (n: LogNotice) => friendAlerts.onNotice(n));
+  vrchatLog.on('notice', (n: LogNotice) => {
+    friendAlerts.onNotice(n);
+    activityLog.onNotice(n);
+  });
   vrchatLog.on('world', (e: LogWorldEvent) => {
     sessionRecorder.onWorld(e);
     friendAlerts.onWorld(e.at, e.instanceType);
+    activityLog.onWorld(e);
   });
-  vrchatLog.on('leftRoom', () => friendAlerts.onLeftRoom());
+  vrchatLog.on('leftRoom', (at: number) => {
+    friendAlerts.onLeftRoom();
+    activityLog.onLeftRoom(at);
+  });
   vrchatLog.on('join', (e: LogPlayerEvent) => {
     sessionRecorder.onJoin(e.name);
     friendAlerts.onJoin(e);
+    activityLog.onJoin(e);
   });
-  vrchatLog.on('leave', (e: LogPlayerEvent) => friendAlerts.onLeave(e));
+  vrchatLog.on('leave', (e: LogPlayerEvent) => {
+    friendAlerts.onLeave(e);
+    activityLog.onLeave(e);
+  });
   vrchatLog.on('update', checkClub);
   sessionSongTimer = setInterval(() => void sampleSessionSong(), 20_000);
   lowBatteryTimer = setInterval(() => void checkLowBattery(), 60_000);
   waterTimer = setInterval(() => void checkWater(), 60_000);
-  vrcx.setEnabled(vrcxWanted(settings));
-  void login?.setEnabled(settings.friendAlerts?.enabled === true);
+  reconfigureFriends(settings);
+  activityWasOn = settings.activityLog?.enabled === true;
   powerMonitor.on('resume', () => login?.reconnect());
   if (vrchatLogNeeded(settings)) vrchatLog.start();
 
@@ -3569,6 +3642,7 @@ app.on('window-all-closed', () => {
   vrcx.dispose();
   login?.dispose();
   friendAlerts.dispose();
+  activityLog.dispose();
   motion.dispose();
   if (sessionSongTimer) clearInterval(sessionSongTimer);
   if (lowBatteryTimer) clearInterval(lowBatteryTimer);

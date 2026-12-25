@@ -62,7 +62,7 @@ const WHO_SAYS: Record<keyof typeof WHO, string> = {
   list: 'Only the people on your own list below, in every world.',
 };
 
-function vrcxSays(s: VrcxStatus | null): string {
+export function vrcxSays(s: VrcxStatus | null): string {
   switch (s?.state) {
     case 'on':
       return `🟢 Connected: ${s.friends} friends`;
@@ -80,7 +80,7 @@ function vrcxSays(s: VrcxStatus | null): string {
 }
 
 /** How the connection to VRCX is doing, while the page is open. */
-function useVrcx(on: boolean): VrcxStatus | null {
+export function useVrcx(on: boolean): VrcxStatus | null {
   const [status, setStatus] = useKept<VrcxStatus | null>('vrcx-status', null);
   useEffect(() => {
     if (!on) return;
@@ -101,7 +101,7 @@ function useVrcx(on: boolean): VrcxStatus | null {
 }
 
 /** The VRChat login, in a build that has one (null = it has none). */
-function useLogin(): [VrchatLoginStatus | null, (action: VrchatLoginAction) => void] {
+export function useLogin(): [VrchatLoginStatus | null, (action: VrchatLoginAction) => void] {
   const [status, setStatus] = useKept<VrchatLoginStatus | null>('vrchat-login', null);
   const act = useCallback(
     (action: VrchatLoginAction) => {
@@ -130,7 +130,7 @@ function loginSays(s: VrchatLoginStatus): string {
     case 'offline':
       return `🟡 Signed in${who}, but VRChat can't be reached. Trying again by itself.`;
     case 'paused':
-      return '⚪ Signed in. Turn Friend Alerts on to use it.';
+      return '⚪ Signed in. Turn on Friend Alerts or the Activity Log to use it.';
     case 'waiting':
       return '🟡 Log in to VRChat in the window that opened.';
     default:
@@ -138,7 +138,7 @@ function loginSays(s: VrchatLoginStatus): string {
   }
 }
 
-function LoginSection(props: {
+export function LoginSection(props: {
   status: VrchatLoginStatus;
   act: (action: VrchatLoginAction) => void;
   enabled: boolean;
@@ -148,11 +148,12 @@ function LoginSection(props: {
   return (
     <FeatSection title="Your VRChat account" wide>
       <p className="small muted">
-        Knows all your friends and tells you when they come online, without VRCX. Invites and boops
-        come in when VRChat is closed too. You log in on VRChat&apos;s own page, in a window of its
-        own, and this app doesn&apos;t read your password. Use your username and password there: the
-        window never leaves VRChat&apos;s website, so the Steam or Google buttons don&apos;t work.
-        VRChat&apos;s rules don&apos;t allow apps to do this: use it at your own risk.
+        Knows all your friends and tells you when they come online, without VRCX. The Activity Log
+        also shows which worlds they go to. Invites and boops come in when VRChat is closed too. You
+        log in on VRChat&apos;s own page, in a window of its own, and this app doesn&apos;t read
+        your password. Use your username and password there: the window never leaves VRChat&apos;s
+        website, so the Steam or Google buttons don&apos;t work. VRChat&apos;s rules don&apos;t
+        allow apps to do this: use it at your own risk.
       </p>
       {says && (
         <p className="small" role="status">
@@ -182,6 +183,10 @@ function LoginSection(props: {
     </FeatSection>
   );
 }
+
+/** Friends come from the VRChat account. */
+export const isSignedIn = (s: VrchatLoginStatus | null): boolean =>
+  !!s && ['in', 'connecting', 'offline'].includes(s.state);
 
 const lower = (names: readonly string[]) => new Set(names.map((n) => n.toLowerCase()));
 
@@ -227,7 +232,7 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
   const vrcxOn = cfg.enabled && vrcx.enabled;
   const vrcxNow = useVrcx(vrcxOn);
   const [login, loginAct] = useLogin();
-  const signedIn = !!login && ['in', 'connecting', 'offline'].includes(login.state);
+  const signedIn = isSignedIn(login);
   const saveVrcx = (patch: Partial<typeof vrcx>) => save({ vrcx: { ...vrcx, ...patch } });
 
   const [sessions] = useSessions();
@@ -332,7 +337,7 @@ export function FriendAlertsPanel(props: { settings: AppSettings; onPersist: Per
             checked={vrcx.enabled}
             onChange={(enabled) => saveVrcx({ enabled })}
             label="Connect to VRCX"
-            hint="VRCX is a separate app that knows your friends and when they come online. This app only reads those two lists on your PC. It never sees your login."
+            hint="VRCX is a separate app that knows your friends and when they come online. This app only reads those two lists on your PC, and friends’ worlds for the Activity Log. It never sees your login."
           />
           {vrcxOn && (
             <p className="small" role="status">

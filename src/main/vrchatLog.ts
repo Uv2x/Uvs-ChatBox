@@ -204,6 +204,29 @@ function defaultLogDir(): string {
   return path.join(os.homedir(), 'AppData', 'LocalLow', 'VRChat', 'VRChat');
 }
 
+/** "friends(usr_x)~region(eu)" -> "friends"; "hidden(…" -> "friends+"; etc. */
+export function instanceTypeOf(tag: string): string {
+  const lc = tag.toLowerCase();
+  if (lc.startsWith('hidden')) return 'friends+';
+  if (lc.startsWith('friends')) return 'friends';
+  if (lc.startsWith('private') && lc.includes('canrequestinvite')) return 'invite+';
+  if (lc.startsWith('private')) return 'invite';
+  if (lc.startsWith('group(')) {
+    if (lc.includes('groupaccesstype(public)')) return 'group public';
+    if (lc.includes('groupaccesstype(members)')) return 'group';
+    return 'group+';
+  }
+  return 'public';
+}
+
+/** What kind of place "wrld_x:123~hidden(usr_x)~region(eu)" is. '' when
+ *  somebody isn't in a world, 'private' when VRChat doesn't say. */
+export function placeType(location: string): string {
+  if (location === 'private') return 'private';
+  const m = /^wrld_[^:~]+(?::[^~]*)?(?:~(.*))?$/.exec(location);
+  return m ? instanceTypeOf(m[1] ?? '') : '';
+}
+
 export class VrchatLog extends EventEmitter {
   private snap: VrchatLogSnapshot = { ...EMPTY_LOG };
   private timer: NodeJS.Timeout | null = null;
@@ -340,7 +363,7 @@ export class VrchatLog extends EventEmitter {
     if (joining) {
       const tag = joining[3] ?? '';
       this.snap.inWorld = true;
-      this.snap.instanceType = this.deriveInstanceType(tag);
+      this.snap.instanceType = instanceTypeOf(tag);
       this.snap.region = (tag.match(/region\((\w+)\)/i)?.[1] ?? 'us').toLowerCase();
       // New instance = new headcount.
       this.playersSeen.clear();
@@ -427,19 +450,5 @@ export class VrchatLog extends EventEmitter {
       instanceType: join.instanceType,
       at: Math.min(room.at, join.at),
     } satisfies LogWorldEvent);
-  }
-
-  /** "~friends(usr_x)" -> "friends"; "~hidden" -> "friends+"; etc. */
-  private deriveInstanceType(tag: string): string {
-    if (!tag) return 'public';
-    const lc = tag.toLowerCase();
-    if (lc.startsWith('hidden')) return 'friends+';
-    if (lc.startsWith('friends')) return 'friends';
-    if (lc.startsWith('private') && lc.includes('canrequestinvite')) return 'invite+';
-    if (lc.startsWith('private')) return 'invite';
-    if (lc.startsWith('group(') && lc.includes('grouppublic')) return 'group public';
-    if (lc.startsWith('group(') && lc.includes('grouponly')) return 'group';
-    if (lc.startsWith('group(')) return 'group+';
-    return 'public';
   }
 }

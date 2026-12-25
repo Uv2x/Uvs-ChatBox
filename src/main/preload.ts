@@ -8,6 +8,7 @@
 //   - Event subscribers return an unsubscribe function so listeners can be
 //     cleaned up on React unmount.
 
+import type { ActivityPage, ActivityQuery } from '../shared/activity';
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC } from '../shared/types';
 import type { ClubState } from '../shared/clubs';
@@ -133,6 +134,12 @@ const api = {
   vrchatLogin: (action: VrchatLoginAction): Promise<VrchatLoginStatus> =>
     ipcRenderer.invoke(IPC.VRCHAT_LOGIN, action),
   vrcxStatus: (): Promise<VrcxStatus> => ipcRenderer.invoke(IPC.VRCX_STATUS),
+  activityPage: (q: ActivityQuery): Promise<ActivityPage> =>
+    ipcRenderer.invoke(IPC.ACTIVITY_PAGE, q),
+  activityClear: (): Promise<boolean> => ipcRenderer.invoke(IPC.ACTIVITY_CLEAR),
+  activityExport: (): Promise<{ ok: boolean; reason: string }> =>
+    ipcRenderer.invoke(IPC.ACTIVITY_EXPORT),
+  onActivityUpdated: (cb: () => void) => sub<void>(IPC.ACTIVITY_UPDATED, () => cb()),
   friendAlertTest: (): Promise<boolean> => ipcRenderer.invoke(IPC.FRIEND_ALERT_TEST),
   // ---- Movement sounds ----
   motionGetState: (): Promise<MotionLive> => ipcRenderer.invoke(IPC.MOTION_GET_STATE),

@@ -12,10 +12,11 @@
 
 import { promises as fs } from 'fs';
 import log from 'electron-log';
+import type { ActivityEvent } from '../shared/activity';
 import type { VrchatLoginStatus } from '../shared/types';
 import type { Vault } from './secretKey';
 import type { LoginWindow } from './vrchatLoginWindow';
-import type { LogNotice } from './vrchatLog';
+import { placeType, type LogNotice } from './vrchatLog';
 import type { VrcxPresence } from './vrcx';
 
 const API = 'https://api.vrchat.cloud/api/1';
@@ -30,6 +31,9 @@ const RETRY_MAX_MS = 10 * 60_000;
 const RENEW_MS = 60 * 60_000;
 const PAGE = 100;
 const MOST_FRIENDS = 5000;
+/** World names are asked for one by one, not faster than this. */
+const WORLD_GAP_MS = 2_000;
+const MOST_WAITING = 20;
 
 type Json = Record<string, unknown>;
 interface Socket {
@@ -147,6 +151,12 @@ export class VrchatLogin {
   private names = new Map<string, string>();
   private online = new Set<string>();
   private leaving = new Map<string, NodeJS.Timeout>();
+  /** Where friends are, to not tell the same twice. */
+  private places = new Map<string, string>();
+  private worlds = new Map<string, string>();
+  private asks: Promise<unknown> = Promise.resolve();
+  private asksWaiting = 0;
+  private askAgainAt = 0;
 
   constructor(
     private readonly opts: {
@@ -156,6 +166,9 @@ export class VrchatLogin {
       openWindow: (onLogin: (cookies: string[]) => void, onClosed: () => void) => LoginWindow;
       onPresence: (p: VrcxPresence) => void;
       onNotice: (n: LogNotice) => void;
+      /** For the Activity Log. */
+      onActivity?: (e: ActivityEvent) => void;
+      worldGapMs?: number;
       offlineWaitMs?: number;
       retryMs?: number;
     },
@@ -310,6 +323,7 @@ export class VrchatLogin {
     this.lostAt = 0;
     this.names.clear();
     this.online.clear();
+    this.places.clear();
   }
 
   private async keep(): Promise<void> {
@@ -438,6 +452,8 @@ export class VrchatLogin {
 
     const now = new Set(ids(me.onlineFriends));
     const news = this.lostAt > 0 && Date.now() - this.lostAt < GAP_MS;
+    // What friends did meanwhile was missed.
+    if (!news) this.opts.onActivity?.({ kind: 'start', at: Date.now(), src: 'account' });
     const before = this.online;
     this.online = now;
     if (news) {
@@ -489,9 +505,12 @@ export class VrchatLogin {
         const wait = this.leaving.get(id);
         if (wait) clearTimeout(wait);
         this.leaving.delete(id);
-        if (this.online.has(id)) return;
-        this.online.add(id);
-        this.tell(id, true);
+        const back = this.online.has(id);
+        if (!back) {
+          this.online.add(id);
+          this.tell(id, true);
+        }
+        this.went(id, c);
         return;
       }
       // "Active" is on the website, not in the game.
@@ -501,11 +520,19 @@ export class VrchatLogin {
         this.wentOff(id);
         return;
       case 'friend-add':
+        this.known(id, user);
+        this.note(id, { kind: 'newFriend', at: Date.now() });
+        return;
       case 'friend-update':
-      case 'friend-location':
         this.known(id, user);
         return;
+      case 'friend-location':
+        this.known(id, user);
+        this.went(id, c);
+        return;
       case 'friend-delete':
+        this.note(id, { kind: 'unfriend', at: Date.now() });
+        this.places.delete(id);
         this.names.delete(id);
         this.online.delete(id);
         return;
@@ -523,19 +550,78 @@ export class VrchatLogin {
     if (id && name) this.names.set(id, name);
   }
 
+  private note(id: string, e: Omit<ActivityEvent, 'src' | 'name' | 'userId'>): void {
+    const name = this.names.get(id);
+    if (name) this.opts.onActivity?.({ ...e, name, userId: id, src: 'account' });
+  }
+
+  /** A friend is in another world. Private ones stay private: VRChat doesn't
+   *  say which, and nobody is asked. */
+  private went(id: string, c: Json): void {
+    const location = text(c.location);
+    const type = placeType(location);
+    if (!type || !this.opts.onActivity || this.places.get(id) === location) return;
+    this.places.set(id, location);
+    const at = Date.now();
+    const world = /^wrld_[\w-]+/.exec(location)?.[0] ?? '';
+    const said = text(obj(c.world).name).slice(0, 80);
+    if (world && said) this.worlds.set(world, said);
+    void this.worldName(world).then((name) =>
+      this.note(id, { kind: 'moved', at, type, world: name || undefined }),
+    );
+  }
+
+  /** The name of a world, asked for once. '' when it can't be found out. */
+  private worldName(id: string): Promise<string> {
+    const have = this.worlds.get(id);
+    if (!id || have !== undefined) return Promise.resolve(have ?? '');
+    if (this.asksWaiting >= MOST_WAITING || Date.now() < this.askAgainAt)
+      return Promise.resolve('');
+    this.asksWaiting++;
+    const mine = this.run;
+    const answer = this.asks.then(async () => {
+      try {
+        const known = this.worlds.get(id);
+        if (known !== undefined || mine !== this.run || Date.now() < this.askAgainAt)
+          return known ?? '';
+        const { json } = await this.ask('GET', `/worlds/${id}`);
+        const name = text(json.name).slice(0, 80);
+        if (this.worlds.size > 2000) this.worlds.clear();
+        this.worlds.set(id, name);
+        return name;
+      } catch (e) {
+        if (e instanceof HttpError) {
+          if (e.status === 429) this.askAgainAt = Date.now() + Math.max(e.waitMs, 600_000);
+          // A world that is gone: not again.
+          else if (e.status === 404) this.worlds.set(id, '');
+        }
+        return '';
+      } finally {
+        this.asksWaiting--;
+      }
+    });
+    this.asks = answer.then(
+      () => new Promise((r) => setTimeout(r, this.opts.worldGapMs ?? WORLD_GAP_MS)),
+    );
+    return answer;
+  }
+
   private wentOff(id: string): void {
     if (!this.online.has(id) || this.leaving.has(id)) return;
+    const at = Date.now();
     this.leaving.set(
       id,
       setTimeout(() => {
         this.leaving.delete(id);
-        if (this.online.delete(id)) this.tell(id, false);
+        this.places.delete(id);
+        if (this.online.delete(id)) this.tell(id, false, at);
       }, this.opts.offlineWaitMs ?? OFFLINE_WAIT_MS),
     );
   }
 
-  private tell(id: string, online: boolean): void {
+  private tell(id: string, online: boolean, at = Date.now()): void {
     const name = this.names.get(id);
+    this.note(id, { kind: online ? 'online' : 'offline', at });
     if (name) this.opts.onPresence({ name, userId: id, online, world: '', at: Date.now() });
   }
 }

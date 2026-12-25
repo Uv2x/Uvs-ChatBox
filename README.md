@@ -86,8 +86,13 @@ Playing through your mic needs a [virtual cable](#playing-sound-through-your-mic
     who boop or invite you are put on your list by themselves
   - friends who come online or go offline, if you connect
     [VRCX](https://github.com/vrcx-team/VRCX). It has to be running for that. The
-    app only reads your friends list and who is online from VRCX's file on your
-    PC.
+    app only reads your friends list, who is online and (for the Activity Log)
+    friends' worlds from VRCX's file on your PC.
+- 📜 **Activity Log**: with the date and time, who joined or left your world,
+  which worlds you went to, invites, boops and friend requests. With VRCX also
+  when friends come online or go offline and which worlds they go to. Search it,
+  click a name to see everything about one person, or save it as a table. Off
+  until you turn it on, and kept only on your PC.
 - 📊 **Session Recap**: when VRChat closes, how long you played, the worlds you
   visited, who you met and the songs you heard — with a history of past
   sessions, kept only on your PC.
@@ -121,13 +126,13 @@ is exactly the one published, compare its hash with the `sha256` next to it on
 the release page (use the version you downloaded):
 
 ```powershell
-Get-FileHash "Uvs-Chat-Box-Setup-1.1.19.exe" -Algorithm SHA256
+Get-FileHash "Uvs-Chat-Box-Setup-1.1.20.exe" -Algorithm SHA256
 ```
 
 ### The optional version with a VRChat login
 
 The normal app has no VRChat login, and most people don't need one. If you want
-Friend Alerts to know all your friends and who comes online without VRCX, the
+Friend Alerts and the Activity Log to know all your friends without VRCX, the
 release page also has `Uvs-Chat-Box-<version>-with-login.exe`.
 
 - ⚠️ **VRChat's [Creator Guidelines](https://hello.vrchat.com/creator-guidelines)
